@@ -1409,10 +1409,10 @@ class TestAlertPanelInversionAndParkingInset:
         assert weather._draw_parking_bars(blank, {}, 520, 280, 300) == 300
         assert blank.getcolors() == [(800 * 480, (255, 255, 255))]
 
-    def test_parking_name_clears_a_full_garage_percentage(self, monkeypatch):
+    def test_parking_name_clears_a_three_digit_open_count(self, monkeypatch):
         from modules import weather
         monkeypatch.setattr(weather, "_get_parking_garages", lambda c: [
-            {"name": n, "total": 100, "occupied": 100} for n in ("Second Avenue", "Fourth Avenue")])
+            {"name": n, "total": 888, "occupied": 0} for n in ("Second Avenue", "Fourth Avenue")])
         img = Image.new("RGB", (800, 480), (255, 255, 255))
         gauges = []
         weather._draw_parking_bars(img, {}, 520, 280, 300, gauge_boxes=gauges)
@@ -1420,7 +1420,7 @@ class TestAlertPanelInversionAndParkingInset:
             inked = [x for x in range(x0 - 2, x1 + 2)
                      if any(img.getpixel((x, y)) == (0, 0, 0) for y in range(300, y0 - 2))]
             gaps = [b - a - 1 for a, b in zip(inked, inked[1:])]
-            assert max(gaps) >= 6  # clear space between the name and the percentage
+            assert max(gaps) >= 6  # clear space between the name and the count
 
     def test_alert_recolors_parking_labels_but_keeps_gauges_white_inside(self, monkeypatch):
         from modules import weather
