@@ -1440,6 +1440,20 @@ class TestAlertPanelInversionAndParkingInset:
         assert img.getpixel((x0 + 3, end - 1)) == red
 
 
+# The box width limits the size, so longer readings come out shorter.
+@pytest.mark.parametrize("temp, min_height", [(57, 18), (101, 14), (-12, 15)])
+def test_hourly_temperature_is_large_and_clear_of_its_box(temp, min_height):
+    from modules import weather
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    hourly = [{"time": "12 PM", "temp": temp, "desc": "Overcast", "precip": 0, "uv": 0}] * 5
+    weather._draw_hourly_uv_boxes(img, {"hourly_forecast": hourly}, {}, 520, 280, 415)
+    # First box spans x 528..578; look only at the band between time and description.
+    ink = (np.array(img.crop((529, 434, 578, 462)).convert("L")) < 128)
+    rows, cols = np.where(ink)
+    assert rows.max() - rows.min() + 1 >= min_height  # digit height in pixels
+    assert cols.min() >= 2 and cols.max() <= ink.shape[1] - 3
+
+
 class TestStaleConditionsAgeCap:
     @pytest.fixture(autouse=True)
     def _fresh(self, tmp_path, monkeypatch):
