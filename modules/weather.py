@@ -743,9 +743,21 @@ def _draw_hourly_uv_boxes(canvas, conditions, config, panel_x, panel_w, start_y)
             break
 
     bf = _font(best_base)
-    tf = _font(max(best_base, int(best_base * 1.8)))
     lh_base = draw.textbbox((0, 0), "Ag", font=bf)[3]
-    lh_temp = draw.textbbox((0, 0), "Ag", font=tf)[3]
+
+    # The temperature is what gets read from a distance, so it is sized on its own:
+    # the largest that fits these five values between the time and description rows.
+    gap_top = 2 + lh_base                            # below the time, within a box
+    gap_bottom = box_h - lh_base - UV_STRIPE_H - 3   # above the description
+    temps = [f"{s['temp']}°" for s in hourly[:box_count]]
+    for temp_sz in range(40, 7, -1):
+        tf = _font(temp_sz)
+        inks = [draw.textbbox((0, 0), t, font=tf) for t in temps]
+        if (max(r - l for l, _, r, _ in inks) <= box_w - 9
+                and max(b - t for _, t, _, b in inks) <= gap_bottom - gap_top - 4):
+            break
+    _, ink_top, _, ink_bottom = draw.textbbox((0, 0), "0°", font=tf)
+    temp_y = (gap_top + gap_bottom - ink_top - ink_bottom) // 2
 
     for i, slot in enumerate(hourly[:box_count]):
         bx = text_x + i * box_w
@@ -759,9 +771,8 @@ def _draw_hourly_uv_boxes(canvas, conditions, config, panel_x, panel_w, start_y)
             w = draw.textbbox((0, 0), text, font=font)[2]
             draw.text((bx + (box_w - w) // 2, top_y), text, fill=BLACK, font=font)
 
-        # Temp centered vertically
-        cy_temp = by + (box_h - lh_temp) // 2
-        _center_text(f"{slot['temp']}°", tf, cy_temp)
+        # Temp centered between the time and the description
+        _center_text(f"{slot['temp']}°", tf, by + temp_y)
 
         # Time top-left
         draw.text((bx + 3, by + 2), slot["time"], fill=BLACK, font=bf)
