@@ -900,7 +900,7 @@ def _get_parking_garages(config) -> List[Dict[str, Any]]:
     return []
 
 
-def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y) -> int:
+def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=None) -> int:
     """Right-panel parking row: one fullness bar per downtown Franklin garage.
 
     Two side-by-side cells (name + percent over a bar), like the humidity row.
@@ -908,6 +908,10 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y) -> int:
     to pure black/white, THEN the colored bars go on as plain rectangles — no
     anti-aliased pixel ever reaches the quantizer. Returns the y after the row
     (== start_y if nothing was drawn).
+
+    gauge_boxes: optional list; each bar's inner (x0, y0, x1, y1) is appended, so
+    the alert recolor keeps the gauges white inside while the labels and
+    outlines take its colors.
     """
     height = canvas.size[1]
     if start_y > height - 110:  # never squeeze the hourly strip below usable height
@@ -947,6 +951,8 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y) -> int:
     by = start_y + label_h
     for x0, x1, pct in bars:
         draw.rectangle([(x0, by), (x1, by + bar_h)], fill=WHITE, outline=BLACK)
+        if gauge_boxes is not None:
+            gauge_boxes.append((x0 + 1, by + 1, x1, by + bar_h))  # inside the outline
         fill_w = int((x1 - x0 - 2) * pct)
         if fill_w > 0:
             color = _PARK_GREEN if pct < 0.5 else _PARK_ORANGE if pct < 0.75 else _PARK_RED
@@ -965,8 +971,9 @@ def _snap_panel_bw(canvas, box, alert_bg=None, keep_boxes=(), alert_fg=(255, 255
 
     alert_bg (an RGB tuple) is the alert look: the white field becomes alert_bg
     and the black text becomes alert_fg. keep_boxes are restored untouched — the
-    QR code (scanners want dark-on-light) and the colored badge / parking row,
-    whose own colors and black text would otherwise be lost on the new field.
+    QR code (scanners want dark-on-light), the colored badge, whose own colors and
+    black text would otherwise be lost on the new field, and the parking gauges,
+    which stay white inside so a fill matching the field still shows.
     """
     arr = np.array(canvas.crop(box).convert("RGB"))
     spread = arr.max(axis=-1).astype(np.int16) - arr.min(axis=-1)
@@ -3726,9 +3733,8 @@ def generate_weather_image(config, alert=None):
             badge_y = _draw_status_badges(final_img, config, radar_w, panel_w, hourly_start_y)
             boxes_y = badge_y
             if config.get("parking_inset", True):
-                boxes_y = _draw_parking_bars(final_img, config, radar_w, panel_w, badge_y)
-                if boxes_y > badge_y:
-                    keep_boxes.append((radar_w + 8, badge_y, width - 7, boxes_y - 2))
+                boxes_y = _draw_parking_bars(final_img, config, radar_w, panel_w, badge_y,
+                                             gauge_boxes=keep_boxes)
             _draw_hourly_uv_boxes(final_img, conditions, config, radar_w, panel_w, boxes_y)
             if badge_y > hourly_start_y:  # a badge was drawn; remember where
                 keep_boxes.append((radar_w + 8, hourly_start_y, width - 7, badge_y - 2))
