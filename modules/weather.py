@@ -343,21 +343,21 @@ def fetch_current_conditions(lat: float, lon: float, headers: dict) -> Optional[
     return result
 
 
-def _draw_panel_moon(draw, cx, cy, r, fraction, shadow=(0, 0, 0), rim=(0, 0, 0), new_fill=None):
+def _draw_panel_moon(draw, cx, cy, r, fraction, shadow=(0, 0, 0), rim=(0, 0, 0)):
     """Draw a simple e-ink-friendly moon phase disc on a PIL ImageDraw.
 
     fraction: 0.0 = new moon, 0.5 = full moon.
     Waxing phases illuminate the right side; waning illuminate the left.
     The lit part is always white. `shadow` and `rim` color the rest, so an alert
-    panel can use its own field color; `new_fill` sets the new moon's face.
+    panel can use its own field color. A new moon is all shadow.
     """
     B = shadow
     W = (255, 255, 255)
     bb = [cx - r, cy - r, cx + r, cy + r]
 
     if fraction < 0.0625 or fraction > 0.9375:
-        # New moon: white disc by default
-        draw.ellipse(bb, fill=new_fill or W, outline=rim)
+        # New moon: all shadow
+        draw.ellipse(bb, fill=B, outline=rim)
         return
     if 0.4375 < fraction < 0.5625:
         # Full moon: solid white disc
@@ -3769,7 +3769,7 @@ def generate_weather_image(config, alert=None):
             # The color swap inverts the moon, so redraw its phase for this field.
             for moon in moon_boxes:
                 _draw_panel_moon(ImageDraw.Draw(final_img), *moon, shadow=style["color"],
-                                 rim=(255, 255, 255), new_fill=style["color"])
+                                 rim=(255, 255, 255))
 
         # Header bar on the RIGHT panel only — drawn last so snap doesn't erode text
         # Always black, so it stands apart from every alert color on the panel below

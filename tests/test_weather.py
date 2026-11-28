@@ -1948,6 +1948,12 @@ class TestPanelQr:
         assert {c for _, c in canvas.crop(box).getcolors()} == {(0, 255, 0), (255, 255, 255)}
         assert canvas.getpixel((0, 0)) == (0, 0, 0)  # outside the code is untouched
 
+    @pytest.mark.parametrize("fraction, face", [(0.0, (0, 0, 0)), (0.5, (255, 255, 255))])
+    def test_new_moon_is_black_and_full_moon_is_white(self, fraction, face):
+        disc = Image.new("RGB", (40, 40), (255, 255, 255))
+        W_MOD._draw_panel_moon(ImageDraw.Draw(disc), 20, 20, 15, fraction)
+        assert {disc.getpixel((x, 20)) for x in (7, 20, 33)} == {face}
+
     @pytest.mark.parametrize("fraction, lit_left, lit_middle, lit_right", [
         (0.0, False, False, False),   # new
         (0.15, False, False, True),   # waxing crescent
@@ -1960,7 +1966,7 @@ class TestPanelQr:
         green, white = (0, 255, 0), (255, 255, 255)
         disc = Image.new("RGB", (40, 40), green)
         W_MOD._draw_panel_moon(ImageDraw.Draw(disc), 20, 20, 15, fraction,
-                               shadow=green, rim=white, new_fill=green)
+                               shadow=green, rim=white)
         assert disc.getpixel((7, 20)) == (white if lit_left else green)
         assert disc.getpixel((20, 20)) == (white if lit_middle else green)
         assert disc.getpixel((33, 20)) == (white if lit_right else green)
