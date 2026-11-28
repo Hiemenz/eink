@@ -1409,6 +1409,23 @@ class TestAlertPanelInversionAndParkingInset:
         assert weather._draw_parking_bars(blank, {}, 520, 280, 300) == 300
         assert blank.getcolors() == [(800 * 480, (255, 255, 255))]
 
+    def test_alert_recolors_parking_labels_but_keeps_gauges_white_inside(self, monkeypatch):
+        from modules import weather
+        monkeypatch.setattr(weather, "_get_parking_garages",
+                            lambda c: [{"name": "Second Avenue", "total": 100, "occupied": 40}])
+        img = Image.new("RGB", (800, 480), (255, 255, 255))
+        gauges = []
+        end = weather._draw_parking_bars(img, {}, 520, 280, 300, gauge_boxes=gauges)
+        red = (255, 0, 0)
+        weather._snap_panel_bw(img, (521, 21, 800, 480), alert_bg=red, keep_boxes=gauges)
+        [(x0, y0, x1, y1)] = gauges
+        assert img.getpixel((x1 - 3, y0 + 4)) == (255, 255, 255)  # empty part of the gauge
+        assert img.getpixel((x0 + 3, y0 + 4)) == (0, 255, 0)      # fill
+        assert img.getpixel((x0 - 1, y0 + 4)) == (255, 255, 255)  # outline flips to white
+        labels = {c for _, c in img.crop((528, 300, 792, y0 - 1)).getcolors()}
+        assert labels == {red, (255, 255, 255)}
+        assert img.getpixel((x0 + 3, end - 1)) == red
+
 
 class TestStaleConditionsAgeCap:
     @pytest.fixture(autouse=True)
