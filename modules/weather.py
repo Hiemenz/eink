@@ -914,8 +914,8 @@ def _get_parking_garages(config) -> List[Dict[str, Any]]:
 def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=None) -> int:
     """Right-panel parking row: one fullness bar per downtown Franklin garage.
 
-    Two side-by-side cells: a small name and a large percent over a thick bar,
-    sized so fullness reads from across the room.
+    Two side-by-side cells: a small name and a large count of open spots over a
+    thick bar showing how full the garage is, both readable from across the room.
     Call AFTER the panel's B/W snap. Text is drawn first and its region snapped
     to pure black/white, THEN the colored bars go on as plain rectangles — no
     anti-aliased pixel ever reaches the quantizer. Returns the y after the row
@@ -943,12 +943,12 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
     text_w = panel_w - 2 * margin
     cell_w = text_w // len(garages)
     font = get_font(12, bold=True, config=config)
-    pct_font = get_font(26, bold=True, config=config)
+    count_font = get_font(24, bold=True, config=config)
     probe = ImageDraw.Draw(canvas)
     # Digits are placed by their ink so the big font adds no blank space above.
-    _, pct_top, _, pct_bottom = probe.textbbox((0, 0), "100%", font=pct_font)
-    label_h = pct_bottom - pct_top + 3
-    name_y = start_y + (pct_bottom - pct_top) - probe.textbbox((0, 0), "A", font=font)[3]
+    _, digit_top, _, digit_bottom = probe.textbbox((0, 0), "888", font=count_font)
+    label_h = digit_bottom - digit_top + 3
+    name_y = start_y + (digit_bottom - digit_top) - probe.textbbox((0, 0), "A", font=font)[3]
     bar_h = 18
     row_h = label_h + bar_h + 2
 
@@ -957,12 +957,14 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
     for i, g in enumerate(garages):
         cx = text_x + i * cell_w
         pct = min(1.0, g["occupied"] / g["total"])
-        # Short enough to sit beside "100%" in the large font.
+        # Short enough to sit beside a three-digit count in the large font.
         name = g["name"].replace("Second", "2nd").replace("Fourth", "4th").replace("Avenue", "Ave")
-        pct_txt = f"{round(pct * 100)}%"
-        pw = draw.textbbox((0, 0), pct_txt, font=pct_font)[2]
+        count = str(max(0, g["total"] - g["occupied"]))
+        word_x = cx + cell_w - 8 - draw.textbbox((0, 0), "open", font=font)[2]
+        count_x = word_x - 3 - draw.textbbox((0, 0), count, font=count_font)[2]
         draw.text((cx, name_y), name, fill=BLACK, font=font)
-        draw.text((cx + cell_w - 8 - pw, start_y - pct_top), pct_txt, fill=BLACK, font=pct_font)
+        draw.text((count_x, start_y - digit_top), count, fill=BLACK, font=count_font)
+        draw.text((word_x, name_y), "open", fill=BLACK, font=font)
         bars.append((cx, cx + cell_w - 8, pct))
     _snap_region_2color(canvas, (text_x, start_y, text_x + text_w, start_y + label_h), WHITE, BLACK)
 
