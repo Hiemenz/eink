@@ -343,23 +343,25 @@ def fetch_current_conditions(lat: float, lon: float, headers: dict) -> Optional[
     return result
 
 
-def _draw_panel_moon(draw, cx, cy, r, fraction):
+def _draw_panel_moon(draw, cx, cy, r, fraction, shadow=(0, 0, 0), rim=(0, 0, 0), new_fill=None):
     """Draw a simple e-ink-friendly moon phase disc on a PIL ImageDraw.
 
     fraction: 0.0 = new moon, 0.5 = full moon.
     Waxing phases illuminate the right side; waning illuminate the left.
+    The lit part is always white. `shadow` and `rim` color the rest, so an alert
+    panel can use its own field color; `new_fill` sets the new moon's face.
     """
-    B = (0, 0, 0)
+    B = shadow
     W = (255, 255, 255)
     bb = [cx - r, cy - r, cx + r, cy + r]
 
     if fraction < 0.0625 or fraction > 0.9375:
-        # New moon: solid white disc with black outline
-        draw.ellipse(bb, fill=W, outline=B)
+        # New moon: white disc by default
+        draw.ellipse(bb, fill=new_fill or W, outline=rim)
         return
     if 0.4375 < fraction < 0.5625:
-        # Full moon: solid white disc with black outline
-        draw.ellipse(bb, fill=W, outline=B)
+        # Full moon: solid white disc
+        draw.ellipse(bb, fill=W, outline=rim)
         return
 
     # Terminator x-radius; 0 = straight vertical (quarter), r = full (crescent)
@@ -388,12 +390,7 @@ def _draw_panel_moon(draw, cx, cy, r, fraction):
                 # Crescent: black terminator narrows the lit crescent on the left
                 draw.ellipse([cx - tx, cy - r, cx + tx, cy + r], fill=B)
 
-    draw.ellipse(bb, outline=B)
-
-
-def _whiten_moon(canvas: Image.Image, box: Tuple[int, int, int, int]) -> None:
-    """Fill the moon disc in box solid white."""
-    ImageDraw.Draw(canvas).ellipse(box, fill=(255, 255, 255))
+    draw.ellipse(bb, outline=rim)
 
 
 def _crisp_qr(url: str, max_side: int) -> Image.Image:
@@ -429,7 +426,7 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     panel_w:  width of the panel in pixels
     header_h: vertical offset where content starts (header drawn externally)
     qr_box_out: optional list; the pasted QR's (x0, y0, x1, y1) is appended to it
-    moon_out: optional list; the moon disc's (x0, y0, x1, y1) is appended to it
+    moon_out: optional list; the moon's (cx, cy, r, fraction) is appended to it
     """
     draw = ImageDraw.Draw(canvas)
     height = canvas.size[1]
@@ -657,7 +654,7 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     frac_val = _phase_fraction(age_val)
     _draw_panel_moon(draw, moon_cx, moon_cy, moon_r, frac_val)
     if moon_out is not None:
-        moon_out.append((moon_cx - moon_r, moon_cy - moon_r, moon_cx + moon_r, moon_cy + moon_r))
+        moon_out.append((moon_cx, moon_cy, moon_r, frac_val))
 
     return y
 
@@ -3769,9 +3766,10 @@ def generate_weather_image(config, alert=None):
         if style:
             for box in qr_boxes:
                 _tint_qr(final_img, box, style["color"])
-            # The color swap leaves only a thin moon outline; draw it solid white.
-            for box in moon_boxes:
-                _whiten_moon(final_img, box)
+            # The color swap inverts the moon, so redraw its phase for this field.
+            for moon in moon_boxes:
+                _draw_panel_moon(ImageDraw.Draw(final_img), *moon, shadow=style["color"],
+                                 rim=(255, 255, 255), new_fill=style["color"])
 
         # Header bar on the RIGHT panel only — drawn last so snap doesn't erode text
         # Always black, so it stands apart from every alert color on the panel below

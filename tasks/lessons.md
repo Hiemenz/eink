@@ -31,3 +31,7 @@
 - RainViewer sends wide faint echo that the seven-color remap turns white. Counting raw alpha > 0
   read a blank map as rain, and the quiet-time US view never appeared. When a feature depends on a
   condition, check the live logs that it has actually fired.
+
+## A recolored icon must keep its meaning
+- Filling the alert-screen moon solid white fixed its looks but erased the phase, and the user asked for
+  it back. After a color swap, redraw the icon with the new colors, and check every state of it.
