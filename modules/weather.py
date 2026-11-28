@@ -903,7 +903,8 @@ def _get_parking_garages(config) -> List[Dict[str, Any]]:
 def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=None) -> int:
     """Right-panel parking row: one fullness bar per downtown Franklin garage.
 
-    Two side-by-side cells (name + percent over a bar), like the humidity row.
+    Two side-by-side cells: a small name and a large percent over a thick bar,
+    sized so fullness reads from across the room.
     Call AFTER the panel's B/W snap. Text is drawn first and its region snapped
     to pure black/white, THEN the colored bars go on as plain rectangles — no
     anti-aliased pixel ever reaches the quantizer. Returns the y after the row
@@ -931,8 +932,13 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
     text_w = panel_w - 2 * margin
     cell_w = text_w // len(garages)
     font = get_font(12, bold=True, config=config)
-    label_h = ImageDraw.Draw(canvas).textbbox((0, 0), "Ag", font=font)[3] + 1
-    bar_h = 9
+    pct_font = get_font(26, bold=True, config=config)
+    probe = ImageDraw.Draw(canvas)
+    # Digits are placed by their ink so the big font adds no blank space above.
+    _, pct_top, _, pct_bottom = probe.textbbox((0, 0), "100%", font=pct_font)
+    label_h = pct_bottom - pct_top + 3
+    name_y = start_y + (pct_bottom - pct_top) - probe.textbbox((0, 0), "A", font=font)[3]
+    bar_h = 18
     row_h = label_h + bar_h + 2
 
     draw = ImageDraw.Draw(canvas)
@@ -940,23 +946,24 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
     for i, g in enumerate(garages):
         cx = text_x + i * cell_w
         pct = min(1.0, g["occupied"] / g["total"])
-        name = g["name"].replace("Avenue", "Ave")
+        # Short enough to sit beside "100%" in the large font.
+        name = g["name"].replace("Second", "2nd").replace("Fourth", "4th").replace("Avenue", "Ave")
         pct_txt = f"{round(pct * 100)}%"
-        pw = draw.textbbox((0, 0), pct_txt, font=font)[2]
-        draw.text((cx, start_y), name, fill=BLACK, font=font)
-        draw.text((cx + cell_w - 8 - pw, start_y), pct_txt, fill=BLACK, font=font)
+        pw = draw.textbbox((0, 0), pct_txt, font=pct_font)[2]
+        draw.text((cx, name_y), name, fill=BLACK, font=font)
+        draw.text((cx + cell_w - 8 - pw, start_y - pct_top), pct_txt, fill=BLACK, font=pct_font)
         bars.append((cx, cx + cell_w - 8, pct))
     _snap_region_2color(canvas, (text_x, start_y, text_x + text_w, start_y + label_h), WHITE, BLACK)
 
     by = start_y + label_h
     for x0, x1, pct in bars:
-        draw.rectangle([(x0, by), (x1, by + bar_h)], fill=WHITE, outline=BLACK)
+        draw.rectangle([(x0, by), (x1, by + bar_h)], fill=WHITE, outline=BLACK, width=2)
         if gauge_boxes is not None:
-            gauge_boxes.append((x0 + 1, by + 1, x1, by + bar_h))  # inside the outline
-        fill_w = int((x1 - x0 - 2) * pct)
+            gauge_boxes.append((x0 + 2, by + 2, x1 - 1, by + bar_h - 1))  # inside the outline
+        fill_w = int((x1 - x0 - 3) * pct)
         if fill_w > 0:
             color = _PARK_GREEN if pct < 0.5 else _PARK_ORANGE if pct < 0.75 else _PARK_RED
-            draw.rectangle([(x0 + 1, by + 1), (x0 + fill_w, by + bar_h - 1)], fill=color)
+            draw.rectangle([(x0 + 2, by + 2), (x0 + 1 + fill_w, by + bar_h - 2)], fill=color)
     return start_y + row_h + 3
 
 
