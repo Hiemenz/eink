@@ -2169,3 +2169,40 @@ def test_every_state_fact_fits_its_card(monkeypatch, postal):
     # Text stays clear of the card's right and bottom edges.
     for edge in ((798, top, 800, 444), (left, 440, 800, 444)):
         assert img.crop(edge).getcolors()[0][1] == (255, 255, 255) and len(img.crop(edge).getcolors()) == 1
+
+
+class TestStateTemperatures:
+    @staticmethod
+    def _draw(wet, response=None, error=None):
+        from unittest.mock import MagicMock, patch
+        from PIL import Image
+        from modules import weather
+        img = Image.new("RGB", (800, 480), (255, 255, 255))
+        resp = MagicMock()
+
+        def get(url, params, **kwargs):
+            resp.json.return_value = response or [
+                {"current": {"temperature_2m": 41.6}} for _ in params["latitude"].split(",")]
+            return resp
+        with patch("modules.weather.requests.get", side_effect=error or get) as mock:
+            weather._draw_state_temps(img, wet, {}, {})
+        return img, mock
+
+    def test_labels_dry_states_and_leaves_the_text_blocks_alone(self):
+        import numpy as np
+        img, mock = self._draw(np.zeros((444, 800), dtype=bool))
+        assert len(mock.call_args.kwargs["params"]["latitude"].split(",")) > 20
+        assert len(img.getcolors()) == 2  # black on white only
+        for blank in ((0, 316, 284, 480), (644, 271, 800, 480)):
+            assert len(img.crop(blank).getcolors()) == 1
+
+    def test_states_with_rain_get_no_temperature(self):
+        import numpy as np
+        img, mock = self._draw(np.ones((444, 800), dtype=bool))
+        mock.assert_not_called()
+        assert len(img.getcolors()) == 1
+
+    def test_failed_fetch_leaves_the_map_as_it_was(self):
+        import numpy as np
+        img, _ = self._draw(np.zeros((444, 800), dtype=bool), error=OSError("down"))
+        assert len(img.getcolors()) == 1

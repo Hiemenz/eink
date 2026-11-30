@@ -3694,6 +3694,74 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict, now: fl
     _snap_region_2color(canvas, (box[0], box[1], box[2] + 1, box[3] + 1), white, black)
 
 
+def _temp_spot(rings: list, ink: np.ndarray) -> Optional[Tuple[int, int]]:
+    """Where a temperature fits in a state: the clear spot nearest its middle, or None.
+
+    `ink` marks pixels already in use (state lines, echo, arrows, text blocks).
+    """
+    height, width = ink.shape
+    mask = Image.new("1", (width, height), 0)
+    ImageDraw.Draw(mask).polygon(max(rings, key=len), fill=1)
+    inside = np.array(mask, dtype=bool)
+    ys, xs = np.nonzero(inside)
+    if not len(xs):
+        return None
+    cx, cy = xs.mean(), ys.mean()
+    distance = (xs - cx) ** 2 + (ys - cy) ** 2
+    for i in np.argsort(distance):
+        if distance[i] > 24 ** 2:  # farther out it reads as the neighbor's
+            return None
+        x, y = int(xs[i]), int(ys[i])
+        if 13 <= x < width - 13 and 8 <= y < height - 8:
+            area = (slice(y - 8, y + 9), slice(x - 13, x + 14))
+            if inside[area].all() and not ink[area].any():
+                return x, y
+    return None
+
+
+def _draw_state_temps(canvas: Image.Image, wet: np.ndarray, config: dict, headers: dict) -> None:
+    """Write the current temperature inside each rain-free state with room for it."""
+    if not config.get("national_state_temps", True):
+        return
+    height, width = wet.shape
+    ink = (np.array(canvas)[:height] != 255).any(axis=-1)
+    # The conditions block and the fact card are mostly white but not free space.
+    ink[height - _NATIONAL_CARD_H - 3:, :_NATIONAL_CARD_W + 4] = True
+    if config.get("national_state_facts", True):
+        ink[height - _FACT_BOX_H - 3:, width - _FACT_BOX_W - 2:] = True
+    shapes = _national_state_rings((width, height))
+    spots = [spot for postal in _quiet_states(wet) if (spot := _temp_spot(shapes[postal], ink))]
+    if not spots:
+        return
+    scale = (2 ** _NATIONAL_ZOOM) * _RV_TILE_SIZE
+    cx, cy = _merc_xy(_NATIONAL_LAT, _NATIONAL_LON, scale)
+    points = [_merc_latlon(cx + x - width / 2.0, cy + y - height / 2.0, scale) for x, y in spots]
+    try:
+        resp = requests.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={"latitude": ",".join(f"{lat:.2f}" for lat, _ in points),
+                    "longitude": ",".join(f"{lon:.2f}" for _, lon in points),
+                    "current": "temperature_2m", "temperature_unit": "fahrenheit"},
+            headers=headers, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        data = data if isinstance(data, list) else [data]  # one point isn't wrapped
+        if len(data) != len(spots):
+            return
+    except Exception as e:
+        logger.warning("State temperatures unavailable: %s", e)
+        return
+    draw = ImageDraw.Draw(canvas)
+    draw.fontmode = "1"
+    font = get_font(15, bold=True, config=config)
+    for spot, item in zip(spots, data):
+        try:
+            text = f"{round(item['current']['temperature_2m'])}°"
+        except (KeyError, TypeError):
+            continue
+        draw.text(spot, text, fill=(0, 0, 0), font=font, anchor="mm")
+
+
 # Storms barely move between neighboring frames at this zoom, so motion is tracked
 # against a frame about an hour older, over blocks big enough to hold a whole system.
 _NATIONAL_MOTION_GAP_S = 3600
@@ -3872,6 +3940,7 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
                   if lat is not None and lon is not None else None)
     _draw_national_card(canvas, conditions, config, radar_h)
     _draw_state_fact(canvas, wet, config, time.time())
+    _draw_state_temps(canvas, wet, config, headers)  # last, so they avoid everything else
     # The card already shows the first two items (temperature, high and low).
     _draw_seven_color_legend(canvas, frame.get("time"), "US", config, divider=False,
                              info_lines=info + _weather_info_items(config, headers)[2:])
