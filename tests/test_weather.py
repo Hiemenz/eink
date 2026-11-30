@@ -1982,7 +1982,7 @@ class TestPanelQr:
 
 
 @pytest.mark.parametrize("level", ["Warning", "Watch", "Advisory"])
-def test_alert_bottom_strip_takes_alert_color_white_grid_for_warnings_only(level):
+def test_alert_bottom_strip_takes_alert_color_white_grid_key(level):
     from PIL import Image
     from modules import weather
     from modules.special_weather import ALERT_LEVELS
@@ -1998,12 +1998,13 @@ def test_alert_bottom_strip_takes_alert_color_white_grid_for_warnings_only(level
     # No white box behind the key: the strip color shows around it.
     assert img.getpixel((scale_x - 3, y0 + 10)) == field
     assert img.getpixel((scale_x + 5, y0 + 2)) == field
-    # The first swatch is white (no rain). Only a warning gets the white grid.
-    grid = white if level == "Warning" else (0, 0, 0)
+    # The first swatch is white (no rain), and every alert level gets the white grid.
     assert img.getpixel((scale_x + cell // 2, y0 + 11)) == white
     for i, (swatch, _, _) in enumerate(weather._SEVEN_COLOR_LEGEND):
         cx = scale_x + i * cell
-        assert img.getpixel((cx + cell // 2, y0 + 4)) == grid
+        assert img.getpixel((cx + cell // 2, y0 + 4)) == white
         assert img.getpixel((cx + cell // 2, y0 + 11)) == swatch
-    if level == "Warning":  # the white cell is still boxed in black inside the grid
-        assert img.getpixel((scale_x + cell // 2, y0 + 6)) == (0, 0, 0)
+    # The white cell is still boxed in black inside the grid.
+    assert img.getpixel((scale_x + cell // 2, y0 + 7)) == (0, 0, 0)
+    black_x = scale_x + (len(weather._SCALE_LABELS) - 1) * cell
+    assert img.getpixel((black_x + cell // 2, y0 + 7)) == white  # black cell boxed in white

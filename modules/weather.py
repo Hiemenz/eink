@@ -2729,7 +2729,7 @@ _SEVEN_COLOR_LEGEND = [
 ]
 
 _LEGEND_H = 36  # height of the bottom legend strip in pixels
-_SCALE_CELL_W = 24  # width of one tier in the strip's color scale
+_SCALE_CELL_W = 27  # width of one tier in the strip's color scale
 _SCALE_LABELS = ("0", "5", "25", "35", "45", "50", "60+")  # dBZ, per tier; white is no rain
 
 
@@ -2949,8 +2949,8 @@ def _draw_seven_color_legend(
     strip shows the station and frame time, unless `show_station_time` is False.
 
     With an `alert`, the strip takes the alert level's color and all info text
-    its text color. The color scale has a white grid for a warning only; watches,
-    advisories and normal screens keep black lines.
+    its text color. The color scale gets a white grid on every alert level; only
+    the normal screen keeps black lines.
     """
     W, H = canvas.size
     if x1 is None:
@@ -2988,17 +2988,22 @@ def _draw_seven_color_legend(
 
     # --- color scale: a swatch per tier with its lower dBZ bound underneath ---
     scale_x = x1 - len(_SCALE_LABELS) * _SCALE_CELL_W - 6
-    scale_font = _lfont(11)
-    white_grid = bool(alert) and alert["level"] == "Warning"
+    scale_font = _lfont(14)
     for i, ((swatch_rgb, _, _), label) in enumerate(zip(_SEVEN_COLOR_LEGEND, _SCALE_LABELS)):
         cx = scale_x + i * _SCALE_CELL_W
         draw.rectangle([(cx, y0 + 4), (cx + _SCALE_CELL_W, y0 + 18)], fill=swatch_rgb,
-                       outline=(255, 255, 255) if white_grid else (0, 0, 0),
-                       width=2 if white_grid else 1)
-        if white_grid and swatch_rgb == (255, 255, 255):
-            # The white grid swallows the white cell, so box it in black inside the grid.
-            draw.rectangle([(cx + 2, y0 + 6), (cx + _SCALE_CELL_W - 2, y0 + 16)],
-                           outline=(0, 0, 0))
+                       outline=(255, 255, 255) if style else (0, 0, 0),
+                       width=2 if style else 1)
+        # Box the white and black cells in the opposite color, so neither blends
+        # into the grid around it. The white cell only needs it inside a white grid.
+        inner = None
+        if swatch_rgb == (0, 0, 0):
+            inner = (255, 255, 255)
+        elif swatch_rgb == (255, 255, 255) and style:
+            inner = (0, 0, 0)
+        if inner:
+            draw.rectangle([(cx + 3, y0 + 7), (cx + _SCALE_CELL_W - 3, y0 + 15)],
+                           outline=inner)
         _text(cx + _SCALE_CELL_W // 2, y0 + 27, label, scale_font,
               style["text"] if style else (0, 0, 0), "mm", strip_bg)
 
