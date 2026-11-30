@@ -2949,8 +2949,8 @@ def _draw_seven_color_legend(
     strip shows the station and frame time, unless `show_station_time` is False.
 
     With an `alert`, the strip takes the alert level's color and all info text
-    its text color. The swatches are outlined in white instead of black, since
-    one of them always matches the strip.
+    its text color. The color scale has a white grid for a warning only; watches,
+    advisories and normal screens keep black lines.
     """
     W, H = canvas.size
     if x1 is None:
@@ -2989,10 +2989,16 @@ def _draw_seven_color_legend(
     # --- color scale: a swatch per tier with its lower dBZ bound underneath ---
     scale_x = x1 - len(_SCALE_LABELS) * _SCALE_CELL_W - 6
     scale_font = _lfont(11)
+    white_grid = bool(alert) and alert["level"] == "Warning"
     for i, ((swatch_rgb, _, _), label) in enumerate(zip(_SEVEN_COLOR_LEGEND, _SCALE_LABELS)):
         cx = scale_x + i * _SCALE_CELL_W
         draw.rectangle([(cx, y0 + 4), (cx + _SCALE_CELL_W, y0 + 18)], fill=swatch_rgb,
-                       outline=(255, 255, 255) if style else (0, 0, 0), width=2 if style else 1)
+                       outline=(255, 255, 255) if white_grid else (0, 0, 0),
+                       width=2 if white_grid else 1)
+        if white_grid and swatch_rgb == (255, 255, 255):
+            # The white grid swallows the white cell, so box it in black inside the grid.
+            draw.rectangle([(cx + 2, y0 + 6), (cx + _SCALE_CELL_W - 2, y0 + 16)],
+                           outline=(0, 0, 0))
         _text(cx + _SCALE_CELL_W // 2, y0 + 27, label, scale_font,
               style["text"] if style else (0, 0, 0), "mm", strip_bg)
 
