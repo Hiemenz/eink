@@ -2271,3 +2271,65 @@ def test_bottom_bar_info_stays_on_one_line():
     rows = [y for y in range(y0 + 1, 480)
             if any(img.getpixel((x, y)) == (0, 0, 0) for x in range(0, scale_x - 6))]
     assert rows and rows[-1] - rows[0] < 20  # one line of text, not two
+
+
+class TestNationalFronts:
+    BULLETIN = """<pre>CODED SURFACE FRONTAL POSITIONS
+VALID 113003Z
+HIGHS 1028 3791069 1017 5440974
+COLD 3580837 3330846 3070864
+2690898
+WARM 5720743 5610710
+TROF 5880810 6110812
+STNRY 3430808
+$$</pre>"""
+
+    @staticmethod
+    def _now(hour=5):
+        from datetime import datetime, timezone
+        return datetime(2026, 11, 30, hour, tzinfo=timezone.utc)
+
+    def test_parses_fronts_across_wrapped_lines_and_skips_the_rest(self):
+        from modules.fronts import parse_bulletin
+        fronts = parse_bulletin(self.BULLETIN, self._now())
+        assert [k for k, _ in fronts] == ["COLD", "WARM"]  # one-point front dropped
+        assert fronts[0][1][0] == (35.8, -83.7) and len(fronts[0][1]) == 4
+
+    def test_old_or_unreadable_analysis_gives_nothing(self):
+        from modules.fronts import parse_bulletin
+        assert parse_bulletin(self.BULLETIN, self._now(13)) == []
+        assert parse_bulletin("no bulletin here", self._now()) == []
+
+    def test_new_year_does_not_make_a_december_analysis_future(self):
+        from datetime import datetime, timezone
+        from modules.fronts import parse_bulletin
+        text = self.BULLETIN.replace("113003Z", "123121Z")
+        assert parse_bulletin(text, datetime(2027, 1, 1, 1, tzinfo=timezone.utc))
+
+    def test_failed_fetch_returns_no_fronts(self):
+        from unittest.mock import patch
+        from modules.fronts import fetch_fronts
+        with patch("modules.fronts.requests.get", side_effect=OSError("down")):
+            assert fetch_fronts({}) == []
+
+    @pytest.mark.parametrize("kind", ["COLD", "WARM"])
+    def test_symbols_sit_on_the_left_of_travel(self, kind):
+        from PIL import Image, ImageDraw
+        from modules.fronts import draw_front
+        img = Image.new("RGB", (100, 200), (255, 255, 255))
+        draw_front(ImageDraw.Draw(img), kind, [(50, 10), (50, 190)])  # heading south
+        right = img.crop((53, 0, 100, 200)).getcolors()
+        assert len(right) > 1  # left of southbound travel is east
+        assert len(img.crop((0, 0, 47, 200)).getcolors()) == 1
+
+    def test_key_leaves_the_color_scale_and_info_text_apart(self):
+        from PIL import Image
+        from modules import weather
+        img = Image.new("RGB", (800, 480), (255, 255, 255))
+        weather._draw_seven_color_legend(
+            img, None, "US", {}, divider=False, front_kinds=["COLD", "WARM", "STNRY", "OCFNT"],
+            info_lines=["Radar: 11:20 PM", "Wind NW 15 mph", "Rain today 0.57\"", "Sunset 4:33 PM"])
+        colors = {c for _, c in img.getcolors(1 << 16)}
+        assert {(0, 0, 255), (255, 0, 0)} <= colors
+        assert img.crop((0, 0, 800, 480 - weather._LEGEND_H)).getcolors() == [
+            (800 * (480 - weather._LEGEND_H), (255, 255, 255))]
