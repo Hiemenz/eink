@@ -2994,16 +2994,14 @@ def _draw_seven_color_legend(
         draw.rectangle([(cx, y0 + 4), (cx + _SCALE_CELL_W, y0 + 18)], fill=swatch_rgb,
                        outline=(255, 255, 255) if style else (0, 0, 0),
                        width=2 if style else 1)
-        # Box the white and black cells in the opposite color, so neither blends
-        # into the grid around it. The white cell only needs it inside a white grid.
-        inner = None
-        if swatch_rgb == (0, 0, 0):
-            inner = (255, 255, 255)
-        elif swatch_rgb == (255, 255, 255) and style:
-            inner = (0, 0, 0)
-        if inner:
-            draw.rectangle([(cx + 3, y0 + 7), (cx + _SCALE_CELL_W - 3, y0 + 15)],
-                           outline=inner)
+        # The white cell on an alert, and the black cell on the normal screen,
+        # blend into the lines around them. Edge each in the opposite color along
+        # the inside of those lines, so it is the same size as the other boxes.
+        edge = 2 if style else 1  # grid line width
+        if swatch_rgb == ((255, 255, 255) if style else (0, 0, 0)):
+            draw.rectangle([(cx + edge, y0 + 4 + edge),
+                            (cx + _SCALE_CELL_W - edge, y0 + 18 - edge)],
+                           outline=(0, 0, 0) if style else (255, 255, 255))
         _text(cx + _SCALE_CELL_W // 2, y0 + 27, label, scale_font,
               style["text"] if style else (0, 0, 0), "mm", strip_bg)
 

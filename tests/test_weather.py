@@ -2004,7 +2004,11 @@ def test_alert_bottom_strip_takes_alert_color_white_grid_key(level):
         cx = scale_x + i * cell
         assert img.getpixel((cx + cell // 2, y0 + 4)) == white
         assert img.getpixel((cx + cell // 2, y0 + 11)) == swatch
-    # The white cell is still boxed in black inside the grid.
-    assert img.getpixel((scale_x + cell // 2, y0 + 7)) == (0, 0, 0)
-    black_x = scale_x + (len(weather._SCALE_LABELS) - 1) * cell
-    assert img.getpixel((black_x + cell // 2, y0 + 7)) == white  # black cell boxed in white
+    # The white cell's black edge is the same size as the other color boxes.
+    top, bottom = y0 + 6, y0 + 16  # first and last rows inside the 2px grid
+    for xy in [(scale_x + 2, y0 + 11), (scale_x + cell - 2, y0 + 11),
+               (scale_x + cell // 2, top), (scale_x + cell // 2, bottom)]:
+        assert img.getpixel(xy) == (0, 0, 0)
+    blue_x = scale_x + cell
+    for xy in [(blue_x + 2, top), (blue_x + cell - 2, bottom)]:
+        assert img.getpixel(xy) == weather._SEVEN_COLOR_LEGEND[1][0]
