@@ -2325,17 +2325,18 @@ $$</pre>"""
         assert len(right) > 1  # left of southbound travel is east
         assert len(img.crop((0, 0, 47, 200)).getcolors()) == 1
 
-    def test_key_leaves_the_color_scale_and_info_text_apart(self):
+    def test_key_sits_in_the_atlantic_off_the_us(self):
+        import numpy as np
         from PIL import Image
         from modules import weather
         img = Image.new("RGB", (800, 480), (255, 255, 255))
-        weather._draw_seven_color_legend(
-            img, None, "US", {}, divider=False, front_kinds=["COLD", "WARM", "STNRY", "OCFNT"],
-            info_lines=["Radar: 11:20 PM", "Wind NW 15 mph", "Rain today 0.57\"", "Sunset 4:33 PM"])
-        colors = {c for _, c in img.getcolors(1 << 16)}
-        assert {(0, 0, 255), (255, 0, 0)} <= colors
-        assert img.crop((0, 0, 800, 480 - weather._LEGEND_H)).getcolors() == [
-            (800 * (480 - weather._LEGEND_H), (255, 255, 255))]
+        wet, taken = np.zeros((444, 800), dtype=bool), np.zeros((444, 800), dtype=bool)
+        fronts = [(k, [(0, 0), (1, 1)]) for k in ("COLD", "WARM", "STNRY", "OCFNT")]
+        weather._draw_front_key(img, fronts, wet, {}, taken)
+        ys, xs = np.nonzero(taken)
+        assert xs.min() >= 690 and 140 <= ys.min() and ys.max() <= 250
+        assert not (taken & weather._us_land((800, 444))).any()
+        assert {(0, 0, 255), (255, 0, 0)} <= {c for _, c in img.getcolors(1 << 16)}
 
 
 def test_featured_state_is_filled_without_covering_what_is_on_it():
