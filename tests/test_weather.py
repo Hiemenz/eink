@@ -2374,7 +2374,7 @@ def test_national_view_includes_canada_and_the_islands_off_florida():
     from modules import weather
     size = (800, 480 - weather._LEGEND_H)
     rings = weather._neighbor_rings(size)
-    for name in ("canada", "bahamas", "florida_keys"):
+    for name in ("canada", "mexico", "bahamas", "florida_keys"):
         visible = [r for r in rings[name]
                    if any(0 <= x < size[0] and 0 <= y < size[1] for x, y in r)]
         assert visible, name
