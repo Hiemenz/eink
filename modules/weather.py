@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import qrcode
+from modules.fronts import FRONT_STYLES, draw_front, draw_key, fetch_fronts, key_width
 from modules.state_facts import STATE_FACTS
 from modules.special_weather import ALERT_LEVELS, alert_headline, get_local_alert
 from eink_generator import load_config
@@ -3056,6 +3057,7 @@ def _draw_seven_color_legend(
     info_lines: Optional[List] = None,
     alert: Optional[Dict[str, Any]] = None,
     divider: bool = True,
+    front_kinds: Optional[List[str]] = None,
 ) -> None:
     """Draw the bottom strip: info text on the left, compact color scale on the right.
 
@@ -3138,6 +3140,13 @@ def _draw_seven_color_legend(
         return
 
     left, right, min_gap = x0 + 6, scale_x - 8, 10
+    if front_kinds:  # the fronts key sits between the info text and the color scale
+        draw.fontmode = "1"
+        key_font = _lfont(12)
+        key_x = right - key_width(draw, front_kinds, key_font)
+        draw_key(draw, front_kinds, key_x, y0 + _LEGEND_H // 2, key_font)
+        draw.fontmode = "L"
+        right = key_x - 10
     # One line that stays readable: everything at a comfortable size if it fits;
     # otherwise shorter wording, then dropping the least important (last) items,
     # keeping at least three before the type is allowed to shrink further.
@@ -3625,6 +3634,17 @@ def _draw_state_outlines(img: Image.Image) -> None:
             draw.line(pts + [pts[0]], fill=(0, 0, 0), width=1)
 
 
+def _draw_national_fronts(base: Image.Image, fronts: list) -> None:
+    """Draw analyzed fronts, given in latitude and longitude, on a national-view canvas."""
+    scale = (2 ** _NATIONAL_ZOOM) * _RV_TILE_SIZE
+    cx, cy = _merc_xy(_NATIONAL_LAT, _NATIONAL_LON, scale)
+    left, top = cx - base.width / 2.0, cy - base.height / 2.0
+    draw = ImageDraw.Draw(base)
+    for kind, points in fronts:
+        pixels = [_merc_xy(lat, lon, scale) for lat, lon in points]
+        draw_front(draw, kind, [(x - left, y - top) for x, y in pixels])
+
+
 # A state is quiet when no more than this share of it has echo on screen.
 _QUIET_STATE_MAX_WET = 0.005
 # The fun-fact card sits in the Atlantic, in the map's lower right.
@@ -3657,22 +3677,30 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> List[s
     return lines
 
 
-def _draw_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, radius: float, color) -> None:
+def _draw_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, radius: float, color,
+               inner: float = 0.45) -> None:
     points = []
     for i in range(10):
-        r = radius if i % 2 == 0 else radius * 0.45
+        r = radius if i % 2 == 0 else radius * inner
         angle = math.radians(-90 + i * 36)
         points.append((cx + r * math.cos(angle), cy + r * math.sin(angle)))
     draw.polygon(points, fill=color)
 
 
-def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict, now: float) -> None:
-    """Star one rain-free state and show a fact about it. Changes every hour."""
+_STAR_RADIUS = 27  # large enough to hold the state's temperature
+
+
+def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict,
+                     now: float) -> Optional[Tuple[str, Tuple[int, int]]]:
+    """Star one rain-free state and show a fact about it. Changes every hour.
+
+    Returns (postal, star center), or None if nothing was drawn.
+    """
     if not config.get("national_state_facts", True):
-        return
+        return None
     quiet = _quiet_states(wet)
     if not quiet:
-        return
+        return None
     # A stride that shares no factor with likely list lengths hops around the map.
     postal = quiet[(int(now // 3600) * 7) % len(quiet)]
     name, fact = STATE_FACTS[postal]
@@ -3682,8 +3710,9 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict, now: fl
     ring = max(_national_state_rings((wet.shape[1], wet.shape[0]))[postal], key=len)
     xs, ys = zip(*ring)
     sx, sy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-    _draw_star(draw, sx, sy, 13, white)
-    _draw_star(draw, sx, sy, 10, black)
+    sx, sy = int(sx), int(sy)
+    _draw_star(draw, sx, sy, _STAR_RADIUS + 3, white, inner=0.56)
+    _draw_star(draw, sx, sy, _STAR_RADIUS, black, inner=0.56)
 
     left, top = canvas.width - _FACT_BOX_W - 2, wet.shape[0] - _FACT_BOX_H - 3
     box = (left, top, left + _FACT_BOX_W, top + _FACT_BOX_H)
@@ -3714,6 +3743,7 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict, now: fl
     for i, line in enumerate(lines):
         draw.text((middle, top + fact_top + i * line_h), line, fill=black, font=font, anchor="ma")
     _snap_region_2color(canvas, (box[0], box[1], box[2] + 1, box[3] + 1), white, black)
+    return postal, (sx, sy)
 
 
 def _temp_spot(rings: list, ink: np.ndarray) -> Optional[Tuple[int, int]]:
@@ -3741,8 +3771,12 @@ def _temp_spot(rings: list, ink: np.ndarray) -> Optional[Tuple[int, int]]:
     return None
 
 
-def _draw_state_temps(canvas: Image.Image, wet: np.ndarray, config: dict, headers: dict) -> None:
-    """Write the current temperature inside each rain-free state with room for it."""
+def _draw_state_temps(canvas: Image.Image, wet: np.ndarray, config: dict, headers: dict,
+                      star: Optional[Tuple[str, Tuple[int, int]]] = None) -> None:
+    """Write the current temperature inside each rain-free state with room for it.
+
+    The starred state's temperature goes inside its star, in white.
+    """
     if not config.get("national_state_temps", True):
         return
     height, width = wet.shape
@@ -3752,7 +3786,10 @@ def _draw_state_temps(canvas: Image.Image, wet: np.ndarray, config: dict, header
     if config.get("national_state_facts", True):
         ink[height - _FACT_BOX_H - 3:, width - _FACT_BOX_W - 2:] = True
     shapes = _national_state_rings((width, height))
-    spots = [spot for postal in _quiet_states(wet) if (spot := _temp_spot(shapes[postal], ink))]
+    spots = [spot for postal in _quiet_states(wet)
+             if not (star and postal == star[0]) and (spot := _temp_spot(shapes[postal], ink))]
+    if star:
+        spots.append(star[1])  # last, so it can be told apart below
     if not spots:
         return
     scale = (2 ** _NATIONAL_ZOOM) * _RV_TILE_SIZE
@@ -3776,12 +3813,17 @@ def _draw_state_temps(canvas: Image.Image, wet: np.ndarray, config: dict, header
     draw = ImageDraw.Draw(canvas)
     draw.fontmode = "1"
     font = get_font(15, bold=True, config=config)
-    for spot, item in zip(spots, data):
+    for i, (spot, item) in enumerate(zip(spots, data)):
+        in_star = bool(star) and i == len(spots) - 1
         try:
             text = f"{round(item['current']['temperature_2m'])}°"
         except (KeyError, TypeError):
             continue
-        draw.text(spot, text, fill=(0, 0, 0), font=font, anchor="mm")
+        if in_star:
+            draw.text((spot[0], spot[1] + 1), text, fill=(255, 255, 255),
+                      font=get_font(14, bold=True, config=config), anchor="mm")
+        else:
+            draw.text(spot, text, fill=(0, 0, 0), font=font, anchor="mm")
 
 
 # Storms barely move between neighboring frames at this zoom, so motion is tracked
@@ -3953,6 +3995,8 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     # Borders go underneath so precipitation is never hidden by linework.
     base = Image.new("RGB", echoes.size, (255, 255, 255))
     _draw_state_outlines(base)
+    fronts = fetch_fronts(headers) if config.get("national_fronts", True) else []
+    _draw_national_fronts(base, fronts)  # under the radar, so they never hide it
     wet = (np.array(colored) != 255).any(axis=2)
     base.paste(colored, (0, 0), Image.fromarray(wet.astype(np.uint8) * 255))
     # The US view only runs when it's quiet near home, so its arrows are off by default.
@@ -3969,10 +4013,11 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     conditions = (fetch_current_conditions(lat, lon, headers)
                   if lat is not None and lon is not None else None)
     _draw_national_card(canvas, conditions, config, radar_h)
-    _draw_state_fact(canvas, wet, config, time.time())
-    _draw_state_temps(canvas, wet, config, headers)  # last, so they avoid everything else
+    star = _draw_state_fact(canvas, wet, config, time.time())
+    _draw_state_temps(canvas, wet, config, headers, star=star)  # last, to avoid everything else
     # The card already shows the first two items (temperature, high and low).
     _draw_seven_color_legend(canvas, frame.get("time"), "US", config, divider=False,
+                             front_kinds=[k for k in FRONT_STYLES if any(f[0] == k for f in fronts)],
                              info_lines=info + _weather_info_items(config, headers)[2:])
     canvas.save(output_path, format="bmp")
     logger.info("Saved national radar to %s", output_path)
