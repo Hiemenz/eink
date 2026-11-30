@@ -1979,3 +1979,21 @@ class TestPanelQr:
         assert disc.getpixel((33, 20)) == (white if lit_right else green)
         assert disc.getpixel((5, 20)) == disc.getpixel((35, 20)) == white  # rim
         assert {c for _, c in disc.getcolors()} <= {green, white}
+
+
+@pytest.mark.parametrize("level", ["Warning", "Watch", "Advisory"])
+def test_alert_bottom_strip_takes_alert_color_with_key_on_white(level):
+    from PIL import Image
+    from modules import weather
+    from modules.special_weather import ALERT_LEVELS
+    white, field = (255, 255, 255), ALERT_LEVELS[level]["color"]
+    img = Image.new("RGB", (800, 480), white)
+    weather._draw_seven_color_legend(img, None, "KOHX", {}, x1=520, alert={"level": level},
+                                     info_lines=["Radar: 4:50 PM", ("20 min old", (255, 0, 0))])
+    y0 = 480 - weather._LEGEND_H
+    scale_x = 520 - len(weather._SCALE_LABELS) * weather._SCALE_CELL_W - 6
+    # Info text is white on the alert color, including entries with their own color.
+    assert {c for _, c in img.crop((0, y0 + 1, scale_x - 6, 480)).getcolors()} == {field, white}
+    # White surrounds the color scale on every side, so no swatch touches the field.
+    for xy in [(scale_x - 3, y0 + 10), (518, y0 + 10), (scale_x + 5, y0 + 2), (scale_x + 5, 478)]:
+        assert img.getpixel(xy) == white

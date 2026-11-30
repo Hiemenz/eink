@@ -2937,6 +2937,7 @@ def _draw_seven_color_legend(
     x1: Optional[int] = None,
     show_station_time: bool = True,
     info_lines: Optional[List] = None,
+    alert: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Draw the bottom strip: info text on the left, compact color scale on the right.
 
@@ -2946,6 +2947,10 @@ def _draw_seven_color_legend(
     `info_lines` (strings or `(text, rgb)` tuples, as for `_draw_corner_labels`)
     are listed most important first and wrap onto two rows. Without them the
     strip shows the station and frame time, unless `show_station_time` is False.
+
+    With an `alert`, the strip takes the alert level's color and all info text
+    its text color. The color scale stays on a white box, since one of its
+    swatches always matches the strip.
     """
     W, H = canvas.size
     if x1 is None:
@@ -2953,7 +2958,9 @@ def _draw_seven_color_legend(
     y0 = H - _LEGEND_H
 
     draw = ImageDraw.Draw(canvas)
-    draw.rectangle([(x0, y0), (x1 - 1, H - 1)], fill=(255, 255, 255))
+    style = ALERT_LEVELS[alert["level"]] if alert else None
+    strip_bg = style["color"] if style else (255, 255, 255)
+    draw.rectangle([(x0, y0), (x1 - 1, H - 1)], fill=strip_bg)
     draw.line([(x0, y0), (x1 - 1, y0)], fill=(0, 0, 0), width=1)
 
     def _lfont(size):
@@ -2970,24 +2977,27 @@ def _draw_seven_color_legend(
                     continue
         return ImageFont.load_default()
 
-    def _text(x, y, text, font, color, anchor):
+    def _text(x, y, text, font, color, anchor, bg):
         draw.text((x, y), text, fill=color, font=font, anchor=anchor)
         bb = draw.textbbox((x, y), text, font=font, anchor=anchor)
         _snap_region_2color(
             canvas,
             (int(bb[0]), max(y0 + 1, int(bb[1])), min(x1, int(bb[2]) + 1), min(H, int(bb[3]) + 1)),
-            (255, 255, 255), color,
+            bg, color,
         )
 
     # --- color scale: a swatch per tier with its lower dBZ bound underneath ---
     scale_x = x1 - len(_SCALE_LABELS) * _SCALE_CELL_W - 6
     scale_font = _lfont(11)
+    if style:
+        draw.rectangle([(scale_x - 5, y0 + 2), (x1 - 2, H - 2)], fill=(255, 255, 255))
     # "None" (white) is just the map background, so it gets no cell.
     for i, ((swatch_rgb, _, _), label) in enumerate(zip(_SEVEN_COLOR_LEGEND[1:], _SCALE_LABELS)):
         cx = scale_x + i * _SCALE_CELL_W
         draw.rectangle([(cx, y0 + 4), (cx + _SCALE_CELL_W, y0 + 18)],
                        fill=swatch_rgb, outline=(0, 0, 0))
-        _text(cx + _SCALE_CELL_W // 2, y0 + 27, label, scale_font, (0, 0, 0), "mm")
+        _text(cx + _SCALE_CELL_W // 2, y0 + 27, label, scale_font, (0, 0, 0), "mm",
+              (255, 255, 255))
 
     # --- info rows --------------------------------------------------------
     entries = [e if isinstance(e, tuple) else (e, (0, 0, 0)) for e in info_lines or []]
@@ -3025,7 +3035,7 @@ def _draw_seven_color_legend(
     for row, y in zip(rows, row_ys):
         x = left
         for text, color, w in row:
-            _text(x, y, text, font, color, "lm")
+            _text(x, y, text, font, style["text"] if style else color, "lm", strip_bg)
             x += w + min_gap
 
 
@@ -3721,7 +3731,7 @@ def generate_weather_image(config, alert=None):
         if panel_legend:
             _draw_seven_color_legend(final_img, rv_frame_ts, station, config,
                                       x0=0, x1=radar_w, show_station_time=False,
-                                      info_lines=radar_info)
+                                      info_lines=radar_info, alert=alert)
 
         # White panel background (full height on right side)
         draw_tmp = ImageDraw.Draw(final_img)
@@ -3843,7 +3853,8 @@ def generate_weather_image(config, alert=None):
         # radar_img was already fetched at width×radar_h and remapped above.
         final_img.paste(radar_img, (0, 0))
         _draw_seven_color_legend(final_img, rv_frame_ts, station, config,
-                                  info_lines=radar_info + _weather_info_items(config, headers))
+                                  info_lines=radar_info + _weather_info_items(config, headers),
+                                  alert=alert)
         primary_region = (0, 0, width, radar_h)
         overlay_geom = (0, 0, width, radar_h)
         processed_radar = None
