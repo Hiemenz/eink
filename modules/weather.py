@@ -2730,7 +2730,7 @@ _SEVEN_COLOR_LEGEND = [
 
 _LEGEND_H = 36  # height of the bottom legend strip in pixels
 _SCALE_CELL_W = 24  # width of one tier in the strip's color scale
-_SCALE_LABELS = ("5", "25", "35", "45", "50", "60+")  # dBZ, per non-white tier
+_SCALE_LABELS = ("0", "5", "25", "35", "45", "50", "60+")  # dBZ, per tier; white is no rain
 
 
 def _remap_radar_seven_color(image: Image.Image) -> Image.Image:
@@ -2949,8 +2949,8 @@ def _draw_seven_color_legend(
     strip shows the station and frame time, unless `show_station_time` is False.
 
     With an `alert`, the strip takes the alert level's color and all info text
-    its text color. The color scale stays on a white box, since one of its
-    swatches always matches the strip.
+    its text color. The swatches are outlined in white instead of black, since
+    one of them always matches the strip.
     """
     W, H = canvas.size
     if x1 is None:
@@ -2989,21 +2989,12 @@ def _draw_seven_color_legend(
     # --- color scale: a swatch per tier with its lower dBZ bound underneath ---
     scale_x = x1 - len(_SCALE_LABELS) * _SCALE_CELL_W - 6
     scale_font = _lfont(11)
-    swatch_top, swatch_bottom, label_y = y0 + 4, y0 + 18, y0 + 27
-    if style:
-        # An even colored border around the white box, with room inside it.
-        scale_x -= 3
-        box_right = scale_x + len(_SCALE_LABELS) * _SCALE_CELL_W + 5
-        draw.rounded_rectangle([(scale_x - 5, y0 + 3), (box_right, H - 4)], radius=4,
-                               fill=(255, 255, 255))
-        swatch_top, swatch_bottom, label_y = y0 + 6, y0 + 18, y0 + 26
-    # "None" (white) is just the map background, so it gets no cell.
-    for i, ((swatch_rgb, _, _), label) in enumerate(zip(_SEVEN_COLOR_LEGEND[1:], _SCALE_LABELS)):
+    for i, ((swatch_rgb, _, _), label) in enumerate(zip(_SEVEN_COLOR_LEGEND, _SCALE_LABELS)):
         cx = scale_x + i * _SCALE_CELL_W
-        draw.rectangle([(cx, swatch_top), (cx + _SCALE_CELL_W, swatch_bottom)],
-                       fill=swatch_rgb, outline=(0, 0, 0))
-        _text(cx + _SCALE_CELL_W // 2, label_y, label, scale_font, (0, 0, 0), "mm",
-              (255, 255, 255))
+        draw.rectangle([(cx, y0 + 4), (cx + _SCALE_CELL_W, y0 + 18)], fill=swatch_rgb,
+                       outline=(255, 255, 255) if style else (0, 0, 0), width=2 if style else 1)
+        _text(cx + _SCALE_CELL_W // 2, y0 + 27, label, scale_font,
+              style["text"] if style else (0, 0, 0), "mm", strip_bg)
 
     # --- info rows --------------------------------------------------------
     entries = [e if isinstance(e, tuple) else (e, (0, 0, 0)) for e in info_lines or []]

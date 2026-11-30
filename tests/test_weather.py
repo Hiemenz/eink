@@ -1982,7 +1982,7 @@ class TestPanelQr:
 
 
 @pytest.mark.parametrize("level", ["Warning", "Watch", "Advisory"])
-def test_alert_bottom_strip_takes_alert_color_with_key_on_white(level):
+def test_alert_bottom_strip_takes_alert_color_with_white_outlined_key(level):
     from PIL import Image
     from modules import weather
     from modules.special_weather import ALERT_LEVELS
@@ -1991,9 +1991,16 @@ def test_alert_bottom_strip_takes_alert_color_with_key_on_white(level):
     weather._draw_seven_color_legend(img, None, "KOHX", {}, x1=520, alert={"level": level},
                                      info_lines=["Radar: 4:50 PM", ("20 min old", (255, 0, 0))])
     y0 = 480 - weather._LEGEND_H
-    scale_x = 520 - len(weather._SCALE_LABELS) * weather._SCALE_CELL_W - 6
+    cell = weather._SCALE_CELL_W
+    scale_x = 520 - len(weather._SCALE_LABELS) * cell - 6
     # Info text is white on the alert color, including entries with their own color.
-    assert {c for _, c in img.crop((0, y0 + 1, scale_x - 10, 480)).getcolors()} == {field, white}
-    # White surrounds the color scale on every side, so no swatch touches the field.
-    for xy in [(scale_x - 6, y0 + 12), (515, y0 + 12), (scale_x + 5, y0 + 4), (scale_x + 5, 475)]:
-        assert img.getpixel(xy) == white
+    assert {c for _, c in img.crop((0, y0 + 1, scale_x - 6, 480)).getcolors()} == {field, white}
+    # No white box behind the key: the strip color shows around it.
+    assert img.getpixel((scale_x - 3, y0 + 10)) == field
+    assert img.getpixel((scale_x + 5, y0 + 2)) == field
+    # The first swatch is white (no rain), and every swatch is outlined in white.
+    assert img.getpixel((scale_x + cell // 2, y0 + 11)) == white
+    for i, (swatch, _, _) in enumerate(weather._SEVEN_COLOR_LEGEND):
+        cx = scale_x + i * cell
+        assert img.getpixel((cx + cell // 2, y0 + 4)) == white
+        assert img.getpixel((cx + cell // 2, y0 + 11)) == swatch
