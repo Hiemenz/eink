@@ -2081,3 +2081,29 @@ class TestSteeringWinds:
             img, (-5.0, 0.0), mask, {"radar_speed_units": "kmh"}, 1.0, 10.0,
             wind_lookup=lambda pts: [self.EAST] * len(pts))
         assert lines[0] == "Storm E 50 km/h"
+
+
+def test_national_card_shows_temperature_and_garages_in_palette(monkeypatch):
+    from PIL import Image
+    from modules import weather
+    monkeypatch.setattr(weather, "_get_parking_garages", lambda c: [
+        {"name": n, "total": 300, "occupied": 270} for n in ("Second Avenue", "Fourth Avenue")])
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    weather._draw_national_card(
+        img, {"temp": 101, "weather_desc": "Thunderstorm with heavy hail",
+              "high_today": 104, "low_today": 78}, {}, 444)
+    left, top = 3, 444 - weather._NATIONAL_CARD_H - 3
+    colors = {c for _, c in img.getcolors(1 << 20)}
+    assert colors == {(255, 255, 255), (0, 0, 0), (255, 0, 0)}  # red: garages 90% full
+    # Everything stays inside the card, above the bottom strip.
+    outside = img.copy()
+    outside.paste((255, 255, 255), (left, top, left + weather._NATIONAL_CARD_W + 1, 442))
+    assert outside.getcolors() == [(800 * 480, (255, 255, 255))]
+
+
+def test_national_card_is_skipped_with_nothing_to_show():
+    from PIL import Image
+    from modules.weather import _draw_national_card
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    _draw_national_card(img, None, {"parking_inset": False}, 444)
+    assert img.getcolors() == [(800 * 480, (255, 255, 255))]
