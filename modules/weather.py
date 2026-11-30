@@ -908,7 +908,8 @@ def _get_parking_garages(config) -> List[Dict[str, Any]]:
     return []
 
 
-def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=None, alert=False) -> int:
+def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=None, alert=False,
+                       reserve_below=110) -> int:
     """Right-panel parking row: one fullness bar per downtown Franklin garage.
 
     Two side-by-side cells: a small name and a large count of open spots over a
@@ -927,7 +928,7 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
     dark that black touching them is hard to see.
     """
     height = canvas.size[1]
-    if start_y > height - 110:  # never squeeze the hourly strip below usable height
+    if start_y > height - reserve_below:  # never squeeze the hourly strip below usable height
         return start_y
     try:
         garages = _get_parking_garages(config)
@@ -3659,6 +3660,38 @@ def _draw_national_arrows(base: Image.Image, echoes: Image.Image, frame: dict, p
         logger.warning("National radar: storm arrows skipped: %s", e)
 
 
+# The card sits in the map's bottom-left corner, which is Pacific and Mexico.
+_NATIONAL_CARD_W, _NATIONAL_CARD_H = 280, 112
+
+
+def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]],
+                        config: dict, map_bottom: int) -> None:
+    """Home temperature and garage status, large enough to read on the US view."""
+    white, black = (255, 255, 255), (0, 0, 0)
+    top = map_bottom - _NATIONAL_CARD_H - 3
+    box = (3, top, 3 + _NATIONAL_CARD_W, top + _NATIONAL_CARD_H)
+    garages = config.get("parking_inset", True)
+    if not conditions and not garages:
+        return
+    draw = ImageDraw.Draw(canvas)
+    draw.rectangle(box, fill=white, outline=black, width=2)
+    if conditions:
+        temp = f"{conditions['temp']}°"
+        temp_font = get_font(58, bold=True, config=config)
+        ink = draw.textbbox((0, 0), temp, font=temp_font)
+        draw.text((box[0] + 9 - ink[0], top + 9 - ink[1]), temp, fill=black, font=temp_font)
+        text_x = box[0] + 9 + ink[2] - ink[0] + 12
+        small = get_font(15, bold=True, config=config)
+        for i, line in enumerate((conditions["weather_desc"],
+                                  f"H {conditions['high_today']}°  L {conditions['low_today']}°")):
+            while line and draw.textlength(line, font=small) > box[2] - 6 - text_x:
+                line = line[:-1]
+            draw.text((text_x, top + 13 + i * 21), line, fill=black, font=small)
+        _snap_region_2color(canvas, (box[0] + 2, top + 2, box[2] - 1, top + 62), white, black)
+    if garages:
+        _draw_parking_bars(canvas, config, box[0], _NATIONAL_CARD_W, top + 64, reserve_below=0)
+
+
 def _render_national_radar(config: dict, headers: dict, output_path: str) -> bool:
     """Render the full-country radar to `output_path`. False if radar is unavailable."""
     width = config.get("width", 800)
@@ -3704,8 +3737,14 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     if frame.get("time"):
         info.append(_dt.fromtimestamp(frame["time"]).strftime("Radar: %-I:%M %p"))
     info.append("Quiet near home")
+    loc = config.get("forecast_location", {})
+    lat, lon = loc.get("latitude"), loc.get("longitude")
+    conditions = (fetch_current_conditions(lat, lon, headers)
+                  if lat is not None and lon is not None else None)
+    _draw_national_card(canvas, conditions, config, radar_h)
+    # The card already shows the first two items (temperature, high and low).
     _draw_seven_color_legend(canvas, frame.get("time"), "US", config,
-                             info_lines=info + _weather_info_items(config, headers))
+                             info_lines=info + _weather_info_items(config, headers)[2:])
     canvas.save(output_path, format="bmp")
     logger.info("Saved national radar to %s", output_path)
     return True
