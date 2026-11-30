@@ -2022,7 +2022,7 @@ def test_national_motion_points_the_way_the_echo_moved(shift):
     before = np.zeros((260, 260), dtype=bool)
     before[40:70, 40:60] = before[60:85, 55:90] = True  # an irregular storm
     now = np.roll(before, (dy, dx), axis=(0, 1))
-    [(x, y, ux, uy)] = _national_motion(before, now)
+    [(x, y, (ux, uy))] = _national_motion(before, now)
     length = (dx ** 2 + dy ** 2) ** 0.5
     assert (ux, uy) == pytest.approx((dx / length, dy / length), abs=0.05)
     assert now[y - 15:y + 16, x - 15:x + 16].any()  # the arrow sits on the storm
@@ -2034,4 +2034,50 @@ def test_national_motion_draws_nothing_for_empty_or_still_maps():
     still = np.zeros((260, 260), dtype=bool)
     assert _national_motion(still, still) == []
     still[40:80, 40:90] = True
-    assert _national_motion(still, still) == []
+    assert [d for _, _, d in _national_motion(still, still)] == [None]
+
+
+class TestSteeringWinds:
+    EAST = (1.0, 0.0, 50.0)
+
+    def test_agreeing_radar_and_wind_are_averaged(self):
+        from modules.weather import _steer
+        (x, y), overruled = _steer((0.7071, -0.7071), self.EAST)
+        assert not overruled and x > 0.9 and -0.5 < y < -0.3
+
+    @pytest.mark.parametrize("radar", [(-1.0, 0.0), (0.0, 1.0), None])
+    def test_wind_wins_when_radar_disagrees_or_tracked_nothing(self, radar):
+        from modules.weather import _steer
+        assert _steer(radar, self.EAST) == ((1.0, 0.0), True)
+
+    @pytest.mark.parametrize("wind", [None, (1.0, 0.0, 5.0)])
+    def test_radar_stands_without_a_usable_wind(self, wind):
+        from modules.weather import _steer
+        assert _steer((-1.0, 0.0), wind) == ((-1.0, 0.0), False)
+        assert _steer(None, wind) == (None, False)
+
+    def test_wind_from_the_west_blows_east_on_screen(self):
+        from unittest.mock import MagicMock, patch
+        from modules.weather import _fetch_steering_winds
+        resp = MagicMock()
+        resp.json.return_value = {"current": {"wind_direction_700hPa": 270, "wind_speed_700hPa": 40}}
+        with patch("modules.weather.requests.get", return_value=resp):
+            [(x, y, speed)] = _fetch_steering_winds([(36.0, -87.0)], {})
+        assert (x, y, speed) == (pytest.approx(1), pytest.approx(0), 40)
+
+    def test_failed_wind_fetch_returns_unknowns(self):
+        from unittest.mock import patch
+        from modules.weather import _fetch_steering_winds
+        with patch("modules.weather.requests.get", side_effect=OSError("down")):
+            assert _fetch_steering_winds([(36.0, -87.0), (40.0, -80.0)], {}) == [None, None]
+
+    def test_local_caption_follows_the_wind_when_it_overrules_radar(self):
+        from PIL import Image
+        from modules.weather import _draw_storm_motion_overlay
+        img = Image.new("RGB", (520, 444), (255, 255, 255))
+        mask = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        mask.paste((0, 0, 255, 255), (100, 100, 200, 200))
+        lines = _draw_storm_motion_overlay(
+            img, (-5.0, 0.0), mask, {"radar_speed_units": "kmh"}, 1.0, 10.0,
+            wind_lookup=lambda pts: [self.EAST] * len(pts))
+        assert lines[0] == "Storm E 50 km/h"

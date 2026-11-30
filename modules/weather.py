@@ -2001,6 +2001,76 @@ def _precip_arrival_minutes(
     return dist_px * km_per_px / speed_kmh * 60.0
 
 
+# Storms are carried mostly by the wind a few km up; 700 hPa (about 3 km) is a
+# common guide. Radar tracking that disagrees by more than this is distrusted.
+_WIND_AGREE_DEG = 60
+_WIND_MIN_KMH = 15  # lighter winds don't steer storms in any clear direction
+
+
+def _fetch_steering_winds(points: List[Tuple[float, float]],
+                          headers: dict) -> List[Optional[Tuple[float, float, float]]]:
+    """700 hPa wind at each (lat, lon), as (unit_x, unit_y, km/h) in screen
+    coordinates, pointing where the air is going. None where unknown. Never raises.
+    """
+    unknown = [None] * len(points)
+    if not points:
+        return unknown
+    try:
+        resp = requests.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={"latitude": ",".join(f"{lat:.2f}" for lat, _ in points),
+                    "longitude": ",".join(f"{lon:.2f}" for _, lon in points),
+                    "current": "wind_speed_700hPa,wind_direction_700hPa"},
+            headers=headers, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        data = data if isinstance(data, list) else [data]  # one point isn't wrapped
+        if len(data) != len(points):
+            return unknown
+    except Exception as e:
+        logger.warning("Steering wind fetch failed: %s", e)
+        return unknown
+    winds = []
+    for item in data:
+        try:
+            current = item["current"]
+            toward = math.radians(current["wind_direction_700hPa"] + 180)  # reported as "from"
+            winds.append((math.sin(toward), -math.cos(toward),
+                          float(current["wind_speed_700hPa"])))
+        except (KeyError, TypeError, ValueError):
+            winds.append(None)
+    return winds
+
+
+def _steer(radar: Optional[Tuple[float, float]],
+           wind: Optional[Tuple[float, float, float]]) -> Tuple[Optional[Tuple[float, float]], bool]:
+    """Combine a radar-tracked unit direction with the steering wind.
+
+    Returns (direction, overruled). Where the two roughly agree they are averaged;
+    where radar disagrees, or tracked nothing, the wind is used and `overruled`
+    is True. Without a usable wind the radar direction stands.
+    """
+    if wind is None or wind[2] < _WIND_MIN_KMH:
+        return radar, False
+    wx, wy = wind[0], wind[1]
+    if radar and radar[0] * wx + radar[1] * wy >= math.cos(math.radians(_WIND_AGREE_DEG)):
+        x, y = radar[0] + wx, radar[1] + wy
+        mag = math.hypot(x, y)
+        return (x / mag, y / mag), False
+    return (wx, wy), True
+
+
+def _winds_for_pixels(points: List[Tuple[float, float]], size: Tuple[int, int],
+                      lat: float, lon: float, zoom: int,
+                      headers: dict) -> List[Optional[Tuple[float, float, float]]]:
+    """Steering winds at pixel positions on a radar map centered on (lat, lon)."""
+    scale = (2 ** zoom) * _RV_TILE_SIZE
+    cx, cy = _merc_xy(lat, lon, scale)
+    return _fetch_steering_winds(
+        [_merc_latlon(cx + x - size[0] / 2.0, cy + y - size[1] / 2.0, scale) for x, y in points],
+        headers)
+
+
 def _draw_storm_motion_overlay(
     img: Image.Image,
     motion: Tuple[float, float],
@@ -2009,6 +2079,7 @@ def _draw_storm_motion_overlay(
     km_per_px: float,
     frame_interval_min: float,
     vectors: Optional[List[Tuple[float, float, float, float]]] = None,
+    wind_lookup=None,
 ) -> Optional[List[str]]:
     """Overlay storm motion arrows on img (in-place) and return label lines.
 
@@ -2021,6 +2092,9 @@ def _draw_storm_motion_overlay(
 
     Returns the caption lines for the bottom-left stack (speed/direction, and an
     extrapolated arrival estimate), or None if motion is too weak to report.
+
+    `wind_lookup` maps a list of (x, y) arrow positions to steering winds, which
+    correct each arrow (see `_steer`) and the caption along with it.
     """
     dx, dy = motion
     mag = math.sqrt(dx ** 2 + dy ** 2)
@@ -2090,6 +2164,14 @@ def _draw_storm_motion_overlay(
                 ay = float(np.clip(ay, ARROW_SIZE, H - ARROW_SIZE))
                 arrows.append((ax, ay, ux, uy))
 
+    winds = wind_lookup([(a[0], a[1]) for a in arrows]) if wind_lookup and arrows else []
+    overruled = []
+    for i, wind in enumerate(winds):
+        ax, ay, aux, auy = arrows[i]
+        (aux, auy), wind_won = _steer((aux, auy), wind)
+        arrows[i] = (ax, ay, aux, auy)
+        overruled.append(wind_won)
+
     for ax, ay, aux, auy in arrows:
         # White halo behind the arrow for visibility over any background
         _draw_emoji_arrow(draw, ax, ay, aux, auy, (255, 255, 255), size=ARROW_SIZE + 6)
@@ -2106,6 +2188,10 @@ def _draw_storm_motion_overlay(
         cap_mag, cap_ux, cap_uy = mag, ux, uy
 
     speed_kmh = _storm_speed_kmh(cap_mag, km_per_px, frame_interval_min)
+    if winds:  # the first arrow is the dominant cell's
+        cap_ux, cap_uy = arrows[0][2], arrows[0][3]
+        if overruled[0]:  # a wrong radar track has a wrong speed too
+            speed_kmh = winds[0][2]
     if speed_kmh <= 0:
         return None
 
@@ -2583,12 +2669,17 @@ def _fetch_rainviewer_image(
             prev_radar = None
         # Track patches once and reuse: the bulk median drives the caption, the
         # individual vectors drive the per-cell arrows.
-        vectors = _patch_motion_vectors(prev_radar, curr_radar) if prev_radar else []
-        motion = _compute_storm_motion(prev_radar, curr_radar) if prev_radar else None
+        # Track only echo that gets ink, so no arrow points at blank map.
+        before, now = ((_visible_echo(prev_radar), _visible_echo(curr_radar))
+                       if prev_radar else (None, None))
+        vectors = _patch_motion_vectors(before, now) if prev_radar else []
+        motion = _compute_storm_motion(before, now) if prev_radar else None
         if motion:
             motion_lines = _draw_storm_motion_overlay(
-                result, motion, curr_radar, cfg, km_per_px,
+                result, motion, now, cfg, km_per_px,
                 actual_interval_min, vectors=vectors,
+                wind_lookup=lambda pts: _winds_for_pixels(
+                    pts, result.size, lat, lon, zoom, headers),
             )
             if motion_lines:
                 caption_lines.extend(motion_lines)
@@ -3496,8 +3587,9 @@ _NATIONAL_SEARCH = 18        # px; largest shift tried in either direction
 _NATIONAL_MIN_MATCH = 0.5    # correlation below this is too weak to trust
 
 
-def _national_motion(before: np.ndarray, now: np.ndarray) -> List[Tuple[int, int, float, float]]:
-    """(x, y, unit_x, unit_y) arrows for each block of echo whose movement is clear.
+def _national_motion(before: np.ndarray, now: np.ndarray) -> List[Tuple[int, int, Optional[tuple]]]:
+    """(x, y, direction) for each block with enough echo. `direction` is a unit
+    (x, y), or None where the radar movement isn't clear.
 
     `before` and `now` are 2-D echo masks. Each block of `now` is slid over
     `before` to find the shift that correlates best.
@@ -3522,14 +3614,14 @@ def _national_motion(before: np.ndarray, now: np.ndarray) -> List[Tuple[int, int
             row, col = np.unravel_index(np.argmax(scores), scores.shape)
             # An earlier position found at offset (col, row) means the echo moved the other way.
             dx, dy = float(reach - col), float(reach - row)
-            if (scores[row, col] < _NATIONAL_MIN_MATCH or math.hypot(dx, dy) < 2
-                    or max(abs(dx), abs(dy)) >= reach):
-                continue
+            mag = math.hypot(dx, dy)
+            clear = (scores[row, col] >= _NATIONAL_MIN_MATCH and mag >= 2
+                     and max(abs(dx), abs(dy)) < reach)
             # Sit the arrow on the echo pixel nearest the block's center of mass.
             ys, xs = np.nonzero(block)
             i = np.argmin((ys - ys.mean()) ** 2 + (xs - xs.mean()) ** 2)
-            mag = math.hypot(dx, dy)
-            arrows.append((int(left + xs[i]), int(top + ys[i]), dx / mag, dy / mag))
+            arrows.append((int(left + xs[i]), int(top + ys[i]),
+                           (dx / mag, dy / mag) if clear else None))
     return arrows
 
 
@@ -3551,7 +3643,14 @@ def _draw_national_arrows(base: Image.Image, echoes: Image.Image, frame: dict, p
         # Track only echo that gets ink, so no arrow points at blank map.
         masks = [np.array(_visible_echo(f).getchannel("A")) > 0 for f in (before, echoes)]
         draw = ImageDraw.Draw(base)
-        for x, y, ux, uy in _national_motion(*masks):
+        blocks = _national_motion(*masks)
+        winds = _winds_for_pixels([(x, y) for x, y, _ in blocks], base.size,
+                                  _NATIONAL_LAT, _NATIONAL_LON, _NATIONAL_ZOOM, headers)
+        for (x, y, radar), wind in zip(blocks, winds):
+            direction, _ = _steer(radar, wind)
+            if direction is None:
+                continue
+            ux, uy = direction
             x = min(max(x, 14), base.width - 15)
             y = min(max(y, 14), base.height - 15)
             _draw_emoji_arrow(draw, x, y, ux, uy, (255, 255, 255), size=28)
