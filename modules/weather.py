@@ -3768,7 +3768,7 @@ def _draw_national_arrows(base: Image.Image, echoes: Image.Image, frame: dict, p
 
 
 # The card sits in the map's bottom-left corner, which is Pacific and Mexico.
-_NATIONAL_CARD_W, _NATIONAL_CARD_H = 280, 112
+_NATIONAL_CARD_W, _NATIONAL_CARD_H = 280, 125
 
 
 def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]],
@@ -3781,22 +3781,35 @@ def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]
     if not conditions and not garages:
         return
     draw = ImageDraw.Draw(canvas)
-    draw.rectangle(box, fill=white)  # no border; the white keeps echo out from behind the text
+    draw.fontmode = "1"  # hard-edged text: nothing grey ever reaches the panel
+
+    def clear(area):  # white only behind what is drawn, so state lines stay whole
+        draw.rectangle(area, fill=white)
+
     if conditions:
         temp = f"{conditions['temp']}°"
-        temp_font = get_font(58, bold=True, config=config)
+        temp_font = get_font(74, bold=True, config=config)
         ink = draw.textbbox((0, 0), temp, font=temp_font)
-        draw.text((box[0] + 9 - ink[0], top + 9 - ink[1]), temp, fill=black, font=temp_font)
-        text_x = box[0] + 9 + ink[2] - ink[0] + 12
-        small = get_font(15, bold=True, config=config)
-        for i, line in enumerate((conditions["weather_desc"],
-                                  f"H {conditions['high_today']}°  L {conditions['low_today']}°")):
-            while line and draw.textlength(line, font=small) > box[2] - 6 - text_x:
+        temp_right = box[0] + 8 + ink[2] - ink[0]
+        clear((box[0], top + 6, temp_right + 4, top + 14 + ink[3] - ink[1]))
+        draw.text((box[0] + 8 - ink[0], top + 10 - ink[1]), temp, fill=black, font=temp_font)
+        text_x = temp_right + 10
+        lines = (conditions["weather_desc"],
+                 f"H {conditions['high_today']}°  L {conditions['low_today']}°")
+        for i, line in enumerate(lines):
+            for size in range(24, 11, -1):  # each line as large as fits beside the temperature
+                font = get_font(size, bold=True, config=config)
+                if draw.textlength(line, font=font) <= box[2] - 2 - text_x:
+                    break
+            while line and draw.textlength(line, font=font) > box[2] - 2 - text_x:
                 line = line[:-1]
-            draw.text((text_x, top + 13 + i * 21), line, fill=black, font=small)
-        _snap_region_2color(canvas, (box[0] + 2, top + 2, box[2] - 1, top + 62), white, black)
+            y = top + 16 + i * 29
+            bb = draw.textbbox((text_x, y), line, font=font)
+            clear((bb[0] - 3, bb[1] - 3, bb[2] + 2, bb[3] + 3))
+            draw.text((text_x, y), line, fill=black, font=font)
     if garages:
-        _draw_parking_bars(canvas, config, box[0], _NATIONAL_CARD_W, top + 64, reserve_below=0,
+        clear((box[0], top + 76, box[2], box[3] - 1))
+        _draw_parking_bars(canvas, config, box[0], _NATIONAL_CARD_W, top + 77, reserve_below=0,
                            rounded=True)
 
 
