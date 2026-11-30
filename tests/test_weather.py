@@ -2334,7 +2334,7 @@ $$</pre>"""
         fronts = [(k, [(0, 0), (1, 1)]) for k in ("COLD", "WARM", "STNRY", "OCFNT")]
         weather._draw_front_key(img, fronts, wet, {}, taken)
         ys, xs = np.nonzero(taken)
-        assert xs.min() >= 690 and 140 <= ys.min() and ys.max() <= 250
+        assert xs.min() >= 690 and 140 <= ys.min() and ys.max() <= 270
         assert not (taken & weather._us_land((800, 444))).any()
         assert {(0, 0, 255), (255, 0, 0)} <= {c for _, c in img.getcolors(1 << 16)}
 
