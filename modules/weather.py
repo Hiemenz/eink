@@ -3596,7 +3596,7 @@ def _resolve_radar_mode(config: dict, headers: dict) -> str:
 _NATIONAL_LAT, _NATIONAL_LON, _NATIONAL_ZOOM = 36.2, -96.0, 3
 _CUBA_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           "data", "cuba_outline.json")
-# Canada's provinces, the Bahamas and the Florida Keys (Natural Earth).
+# Canada's provinces, Mexico, the Bahamas and the Florida Keys (Natural Earth).
 _NEIGHBORS_FILE = os.path.join(os.path.dirname(_CUBA_FILE), "neighbor_outlines.json")
 
 # d3 geoAlbersUsa constants that data/us_states_albers.json was projected with
@@ -3651,15 +3651,16 @@ def _neighbor_rings(size: Tuple[int, int]) -> Dict[str, list]:
     with open(_NEIGHBORS_FILE) as f:
         data = json.load(f)
     return {name: [_national_pixels(ring, size) for ring in data[name]]
-            for name in ("canada", "bahamas", "florida_keys")}
+            for name in ("canada", "mexico", "bahamas", "florida_keys")}
 
 
 def _draw_state_outlines(img: Image.Image) -> None:
-    """Draw the lower 48, Canada, Cuba and the islands off Florida (Web Mercator)."""
+    """Draw the lower 48, Canada, Mexico, Cuba and the islands off Florida (Web Mercator)."""
     draw = ImageDraw.Draw(img)
     rings = [ring for state in _national_state_rings(img.size).values() for ring in state]
     neighbors = _neighbor_rings(img.size)
-    for pts in rings + [_cuba_ring(img.size)] + neighbors["canada"] + neighbors["bahamas"]:
+    outlined = neighbors["canada"] + neighbors["mexico"] + neighbors["bahamas"]
+    for pts in rings + [_cuba_ring(img.size)] + outlined:
         draw.line(pts + [pts[0]], fill=(0, 0, 0), width=1)
     for pts in neighbors["florida_keys"]:  # too small to read as outlines
         draw.polygon(pts, fill=(0, 0, 0), outline=(0, 0, 0))
