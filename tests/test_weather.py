@@ -2097,7 +2097,8 @@ def test_national_card_shows_temperature_and_garages_in_palette(monkeypatch):
     assert colors == {(255, 255, 255), (0, 0, 0), (255, 0, 0)}  # red: garages 90% full
     # Everything stays inside the card, above the bottom strip.
     outside = img.copy()
-    outside.paste((255, 255, 255), (left, top, left + weather._NATIONAL_CARD_W + 1, 442))
+    outside.paste((255, 255, 255), (left, top - 20, left + weather._NATIONAL_CARD_W + 1, 442))
+    assert (0, 0, 0) in {c for _, c in img.crop((left, top - 20, 80, top)).getcolors()}  # "Home"
     assert outside.getcolors() == [(800 * 480, (255, 255, 255))]
 
 
