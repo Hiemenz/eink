@@ -1422,22 +1422,25 @@ class TestAlertPanelInversionAndParkingInset:
             gaps = [b - a - 1 for a, b in zip(inked, inked[1:])]
             assert max(gaps) >= 6  # clear space between the name and the count
 
-    def test_alert_recolors_parking_labels_but_keeps_gauges_white_inside(self, monkeypatch):
+    @pytest.mark.parametrize("field", [(255, 0, 0), (255, 128, 0), (0, 255, 0)])
+    @pytest.mark.parametrize("occupied", [40, 60, 90])
+    def test_alert_parking_gauges_are_black_on_white_on_every_field(self, monkeypatch, field, occupied):
+        from PIL import Image
         from modules import weather
         monkeypatch.setattr(weather, "_get_parking_garages",
-                            lambda c: [{"name": "Second Avenue", "total": 100, "occupied": 40}])
+                            lambda c: [{"name": "Second Avenue", "total": 100, "occupied": occupied}])
         img = Image.new("RGB", (800, 480), (255, 255, 255))
         gauges = []
-        end = weather._draw_parking_bars(img, {}, 520, 280, 300, gauge_boxes=gauges)
-        red = (255, 0, 0)
-        weather._snap_panel_bw(img, (521, 21, 800, 480), alert_bg=red, keep_boxes=gauges)
+        end = weather._draw_parking_bars(img, {}, 520, 280, 300, gauge_boxes=gauges, alert=True)
+        weather._snap_panel_bw(img, (521, 21, 800, 480), alert_bg=field, keep_boxes=gauges)
         [(x0, y0, x1, y1)] = gauges
-        assert img.getpixel((x1 - 3, y0 + 4)) == (255, 255, 255)  # empty part of the gauge
-        assert img.getpixel((x0 + 3, y0 + 4)) == (0, 255, 0)      # fill
-        assert img.getpixel((x0 - 1, y0 + 4)) == (255, 255, 255)  # outline flips to white
-        labels = {c for _, c in img.crop((528, 300, 792, y0 - 2)).getcolors()}
-        assert labels == {red, (255, 255, 255)}
-        assert img.getpixel((x0 + 3, end - 1)) == red
+        assert {c for _, c in img.crop(gauges[0]).getcolors()} == {(0, 0, 0), (255, 255, 255)}
+        assert img.getpixel((x0, y0 + 9)) == (0, 0, 0)               # outline stays black
+        assert img.getpixel((x0 + 4, y0 + 9)) == (0, 0, 0)           # fill
+        assert img.getpixel((x1 - 4, y0 + 9)) == (255, 255, 255)     # empty part
+        labels = {c for _, c in img.crop((528, 300, 792, y0)).getcolors()}
+        assert labels == {field, (255, 255, 255)}
+        assert img.getpixel((x0 + 4, end - 1)) == field
 
 
 # The box width limits the size, so longer readings come out shorter.
