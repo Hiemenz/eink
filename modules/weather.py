@@ -3487,6 +3487,79 @@ def _draw_state_outlines(img: Image.Image) -> None:
             draw.line(pts + [pts[0]], fill=(0, 0, 0), width=1)
 
 
+# Storms barely move between neighboring frames at this zoom, so motion is tracked
+# against a frame about an hour older, over blocks big enough to hold a whole system.
+_NATIONAL_MOTION_GAP_S = 3600
+_NATIONAL_BLOCK = 130        # px; one arrow at most per block
+_NATIONAL_MIN_WET = 250      # echo pixels a block needs before it gets an arrow
+_NATIONAL_SEARCH = 18        # px; largest shift tried in either direction
+_NATIONAL_MIN_MATCH = 0.5    # correlation below this is too weak to trust
+
+
+def _national_motion(before: np.ndarray, now: np.ndarray) -> List[Tuple[int, int, float, float]]:
+    """(x, y, unit_x, unit_y) arrows for each block of echo whose movement is clear.
+
+    `before` and `now` are 2-D echo masks. Each block of `now` is slid over
+    `before` to find the shift that correlates best.
+    """
+    reach, size = _NATIONAL_SEARCH, _NATIONAL_BLOCK
+    padded = np.pad(before.astype(np.float32), reach)
+    arrows = []
+    for top in range(0, now.shape[0], size):
+        for left in range(0, now.shape[1], size):
+            block = now[top:top + size, left:left + size].astype(np.float32)
+            if block.sum() < _NATIONAL_MIN_WET or block.std() == 0:
+                continue
+            h, w = block.shape
+            a = block - block.mean()
+            windows = np.lib.stride_tricks.sliding_window_view(
+                padded[top:top + h + 2 * reach, left:left + w + 2 * reach], (h, w))
+            scores = np.full(windows.shape[:2], -1.0)
+            for row in range(windows.shape[0]):
+                shifted = windows[row] - windows[row].mean(axis=(1, 2), keepdims=True)
+                norm = np.sqrt((shifted ** 2).sum(axis=(1, 2)) * (a ** 2).sum())
+                np.divide((shifted * a).sum(axis=(1, 2)), norm, out=scores[row], where=norm > 0)
+            row, col = np.unravel_index(np.argmax(scores), scores.shape)
+            # An earlier position found at offset (col, row) means the echo moved the other way.
+            dx, dy = float(reach - col), float(reach - row)
+            if (scores[row, col] < _NATIONAL_MIN_MATCH or math.hypot(dx, dy) < 2
+                    or max(abs(dx), abs(dy)) >= reach):
+                continue
+            # Sit the arrow on the echo pixel nearest the block's center of mass.
+            ys, xs = np.nonzero(block)
+            i = np.argmin((ys - ys.mean()) ** 2 + (xs - xs.mean()) ** 2)
+            mag = math.hypot(dx, dy)
+            arrows.append((int(left + xs[i]), int(top + ys[i]), dx / mag, dy / mag))
+    return arrows
+
+
+def _draw_national_arrows(base: Image.Image, echoes: Image.Image, frame: dict, past: list,
+                          geometry, config: dict, headers: dict) -> None:
+    """Add storm motion arrows to the full-country view. Skipped if motion can't be read."""
+    if not config.get("rainviewer_storm_motion", True) or not frame.get("time"):
+        return
+    older = [f for f in past if f.get("time") and f["time"] < frame["time"]]
+    if not older:
+        return
+    previous = min(older, key=lambda f: abs(frame["time"] - f["time"] - _NATIONAL_MOTION_GAP_S))
+    try:
+        tx_min, ty_min, tx_max, ty_max, crop_x, crop_y = geometry
+        before = _fetch_rv_frame(
+            previous["path"], tx_min, ty_min, tx_max, ty_max, _NATIONAL_ZOOM,
+            _RV_TILE_SIZE, config.get("rainviewer_color_scheme", 4), headers,
+            crop_x, crop_y, base.width, base.height, strict=True)
+        # Track only echo that gets ink, so no arrow points at blank map.
+        masks = [np.array(_visible_echo(f).getchannel("A")) > 0 for f in (before, echoes)]
+        draw = ImageDraw.Draw(base)
+        for x, y, ux, uy in _national_motion(*masks):
+            x = min(max(x, 14), base.width - 15)
+            y = min(max(y, 14), base.height - 15)
+            _draw_emoji_arrow(draw, x, y, ux, uy, (255, 255, 255), size=28)
+            _draw_emoji_arrow(draw, x, y, ux, uy, (0, 0, 0), size=22)
+    except Exception as e:  # arrows are an extra; never lose the map over them
+        logger.warning("National radar: storm arrows skipped: %s", e)
+
+
 def _render_national_radar(config: dict, headers: dict, output_path: str) -> bool:
     """Render the full-country radar to `output_path`. False if radar is unavailable."""
     width = config.get("width", 800)
@@ -3524,6 +3597,7 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     _draw_state_outlines(base)
     wet = (np.array(colored) != 255).any(axis=2)
     base.paste(colored, (0, 0), Image.fromarray(wet.astype(np.uint8) * 255))
+    _draw_national_arrows(base, echoes, frame, past, geometry, config, headers)
 
     canvas = Image.new("RGB", (width, height), (255, 255, 255))
     canvas.paste(base, (0, 0))

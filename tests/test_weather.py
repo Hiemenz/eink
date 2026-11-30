@@ -2012,3 +2012,26 @@ def test_alert_bottom_strip_takes_alert_color_white_grid_key(level):
     blue_x = scale_x + cell
     for xy in [(blue_x + 2, top), (blue_x + cell - 2, bottom)]:
         assert img.getpixel(xy) == weather._SEVEN_COLOR_LEGEND[1][0]
+
+
+@pytest.mark.parametrize("shift", [(8, 0), (-8, 0), (0, 8), (0, -8), (6, -6)])
+def test_national_motion_points_the_way_the_echo_moved(shift):
+    import numpy as np
+    from modules.weather import _national_motion
+    dx, dy = shift
+    before = np.zeros((260, 260), dtype=bool)
+    before[40:70, 40:60] = before[60:85, 55:90] = True  # an irregular storm
+    now = np.roll(before, (dy, dx), axis=(0, 1))
+    [(x, y, ux, uy)] = _national_motion(before, now)
+    length = (dx ** 2 + dy ** 2) ** 0.5
+    assert (ux, uy) == pytest.approx((dx / length, dy / length), abs=0.05)
+    assert now[y - 15:y + 16, x - 15:x + 16].any()  # the arrow sits on the storm
+
+
+def test_national_motion_draws_nothing_for_empty_or_still_maps():
+    import numpy as np
+    from modules.weather import _national_motion
+    still = np.zeros((260, 260), dtype=bool)
+    assert _national_motion(still, still) == []
+    still[40:80, 40:90] = True
+    assert _national_motion(still, still) == []
