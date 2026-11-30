@@ -46,3 +46,8 @@
 - "White grid when there is a warning only" was built for the Warning level alone; the user wanted every
   alert level (warning, watch, advisory), with only normal screens different. Confirm which is meant
   before changing just one level.
+
+## Check storm arrows against the steering wind
+- Radar tracking alone can point arrows the wrong way, so both maps check it against the 700 hPa wind.
+  Track only echo that gets ink, or arrows land on blank map.
+- Send every display preview through `tools/eink_preview.py`, radar maps included.
