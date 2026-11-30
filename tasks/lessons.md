@@ -35,3 +35,6 @@
 ## A recolored icon must keep its meaning
 - Filling the alert-screen moon solid white fixed its looks but erased the phase, and the user asked for
   it back. After a color swap, redraw the icon with the new colors, and check every state of it.
+
+## Check kept colors against every alert field
+- The parking fills stayed green, orange and red on alert screens, so each matched one panel color and vanished from across the room. Render any colored element on all three alert fields at low and high values.
