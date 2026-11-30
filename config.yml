@@ -57,6 +57,8 @@ dynamic_min_area_km2: 100   # dynamic: how much echo area inside that radius tri
 quiet_rain_percent: 3                # rain on more than this % of the radar map redraws every run
 national_state_facts: true          # US view: hourly fun fact about a rain-free state
 national_state_temps: true          # US view: current temperature inside rain-free states
+radar_arrows_only_when_needed: true # local map: arrows only during an alert or with rain near home
+national_radar_arrows: false        # storm arrows on the quiet-time US view
 national_radar_when_quiet: true      # quiet (at or under that, no alert): once an hour the full US
                                      # radar shows for one run (12 min), then the local view returns
 panel_width: 280          # width of conditions panel (panel mode only)

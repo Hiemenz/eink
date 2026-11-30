@@ -2228,3 +2228,46 @@ def test_national_place_label_keeps_its_comma_tail(monkeypatch):
            if alone.getpixel((x, y)) == (0, 0, 0)]
     assert max(y for _, y in ink) > at[1]  # the comma really does drop below the baseline
     assert all(img.getpixel(xy) == (0, 0, 0) for xy in ink)
+
+
+class TestArrowsOnlyWhenNeeded:
+    @staticmethod
+    def _echo(size):
+        from PIL import Image
+        img = Image.new("RGBA", (520, 444), (0, 0, 0, 0))
+        if size:
+            img.paste((0, 0, 255, 255), (260 - size, 222 - size, 260 + size, 222 + size))
+        return img
+
+    def test_hidden_when_nothing_is_near_home(self):
+        from modules.weather import _arrows_needed
+        assert not _arrows_needed({}, self._echo(0), 35.9, 6)
+
+    def test_shown_for_rain_near_home_an_alert_or_when_switched_off(self):
+        from modules.weather import _arrows_needed
+        assert _arrows_needed({}, self._echo(20), 35.9, 6)
+        assert _arrows_needed({"_alert_active": True}, self._echo(0), 35.9, 6)
+        assert _arrows_needed({"radar_arrows_only_when_needed": False}, self._echo(0), 35.9, 6)
+
+    def test_caption_stays_when_arrows_are_hidden(self):
+        from PIL import Image
+        from modules.weather import _draw_storm_motion_overlay
+        img = Image.new("RGB", (520, 444), (255, 255, 255))
+        lines = _draw_storm_motion_overlay(img, (5.0, 0.0), self._echo(60), {}, 1.0, 10.0,
+                                           show_arrows=False)
+        assert lines[0].startswith("Storm E")
+        assert len(img.getcolors()) == 1
+
+
+def test_bottom_bar_info_stays_on_one_line():
+    from PIL import Image
+    from modules import weather
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    weather._draw_seven_color_legend(img, None, "KOHX", {}, x1=520, info_lines=[
+        "Radar: 11:00 PM", "Nearest rain 19 mi NNW", "Storms ENE 30 mph", "Rain here in ~47 min",
+        "Trend: Intensifying"])
+    y0 = 480 - weather._LEGEND_H
+    scale_x = 520 - len(weather._SCALE_LABELS) * weather._SCALE_CELL_W - 6
+    rows = [y for y in range(y0 + 1, 480)
+            if any(img.getpixel((x, y)) == (0, 0, 0) for x in range(0, scale_x - 6))]
+    assert rows and rows[-1] - rows[0] < 20  # one line of text, not two

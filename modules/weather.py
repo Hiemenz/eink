@@ -2087,6 +2087,14 @@ def _winds_for_pixels(points: List[Tuple[float, float]], size: Tuple[int, int],
         headers)
 
 
+def _arrows_needed(config: dict, echo: Image.Image, lat: float, zoom: int) -> bool:
+    """Whether storm arrows are worth the clutter: an alert, or rain near home."""
+    if not config.get("radar_arrows_only_when_needed", True) or config.get("_alert_active"):
+        return True
+    return _echo_area_km2(echo, lat, zoom, config.get("dynamic_radius_km", 100)) >= \
+        config.get("dynamic_min_area_km2", 100)
+
+
 def _draw_storm_motion_overlay(
     img: Image.Image,
     motion: Tuple[float, float],
@@ -2096,6 +2104,7 @@ def _draw_storm_motion_overlay(
     frame_interval_min: float,
     vectors: Optional[List[Tuple[float, float, float, float]]] = None,
     wind_lookup=None,
+    show_arrows: bool = True,
 ) -> Optional[List[str]]:
     """Overlay storm motion arrows on img (in-place) and return label lines.
 
@@ -2188,7 +2197,7 @@ def _draw_storm_motion_overlay(
         arrows[i] = (ax, ay, aux, auy)
         overruled.append(wind_won)
 
-    for ax, ay, aux, auy in arrows:
+    for ax, ay, aux, auy in arrows if show_arrows else []:  # the caption stays either way
         # White halo behind the arrow for visibility over any background
         _draw_emoji_arrow(draw, ax, ay, aux, auy, (255, 255, 255), size=ARROW_SIZE + 6)
         _draw_emoji_arrow(draw, ax, ay, aux, auy, CELL_ARROW_COLOR, size=ARROW_SIZE)
@@ -2694,6 +2703,7 @@ def _fetch_rainviewer_image(
             motion_lines = _draw_storm_motion_overlay(
                 result, motion, now, cfg, km_per_px,
                 actual_interval_min, vectors=vectors,
+                show_arrows=_arrows_needed(cfg, now, lat, zoom),
                 wind_lookup=lambda pts: _winds_for_pixels(
                     pts, result.size, lat, lon, zoom, headers),
             )
@@ -3053,7 +3063,7 @@ def _draw_seven_color_legend(
     radar side of panel mode); defaults draw across the full canvas.
 
     `info_lines` (strings or `(text, rgb)` tuples, as for `_draw_corner_labels`)
-    are listed most important first and wrap onto two rows. Without them the
+    are listed most important first and share one line. Without them the
     strip shows the station and frame time, unless `show_station_time` is False.
 
     With an `alert`, the strip takes the alert level's color and all info text
@@ -3127,31 +3137,43 @@ def _draw_seven_color_legend(
     if not entries:
         return
 
-    left, right, min_gap = x0 + 6, scale_x - 8, 12
-    # Largest size at which everything fits on two rows; at the smallest size
-    # the least important (last) items are dropped.
-    for size in range(15 if style else 13, 8, -1):
-        font = _lfont(size)
-        rows, used, fits = [[]], 0.0, True
-        for text, color in entries:
-            w = draw.textlength(text, font=font)
-            if rows[-1] and used + min_gap + w > right - left:
-                if len(rows) == 2:
-                    fits = False
-                    break
-                rows.append([])
-                used = 0.0
-            used += (min_gap if rows[-1] else 0) + w
-            rows[-1].append((text, color, w))
-        if fits:
-            break
+    left, right, min_gap = x0 + 6, scale_x - 8, 10
+    # One line that stays readable: everything at a comfortable size if it fits;
+    # otherwise shorter wording, then dropping the least important (last) items,
+    # keeping at least three before the type is allowed to shrink further.
+    def _short(text):
+        return text.replace("Nearest rain ", "Rain ").replace("Radar: ", "")
 
-    row_ys = [y0 + 10, y0 + 26] if len(rows) == 2 else [y0 + _LEGEND_H // 2]
-    for row, y in zip(rows, row_ys):
-        x = left
-        for text, color, w in row:
-            _text(x, y, text, font, style["text"] if style else color, "lm", strip_bg)
-            x += w + min_gap
+    sizes = range(15 if style else 14, 10, -1)
+    readable = 13
+
+    def _fit(items, smallest):
+        for size in sizes:
+            font = _lfont(size)
+            width = sum(draw.textlength(t, font=font) for t, _ in items) + min_gap * (len(items) - 1)
+            if size >= smallest and width <= right - left:
+                return items, font
+        return None
+
+    short = [(_short(text), color) for text, color in entries]
+    choice = _fit(entries, readable) or _fit(short, readable)
+    items = list(short)
+    while not choice and len(items) > 3:
+        items.pop()
+        choice = _fit(items, readable)
+    while not choice:
+        choice = _fit(items, sizes[-1])
+        if not choice:
+            if len(items) == 1:
+                choice = items, _lfont(sizes[-1])
+            else:
+                items.pop()
+
+    items, font = choice
+    x = left
+    for text, color in items:
+        _text(x, y0 + _LEGEND_H // 2, text, font, style["text"] if style else color, "lm", strip_bg)
+        x += draw.textlength(text, font=font) + min_gap
 
 
 _NWS_STATES_CACHE = os.path.join("data", "nws_view_states.json")
@@ -3933,14 +3955,15 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     _draw_state_outlines(base)
     wet = (np.array(colored) != 255).any(axis=2)
     base.paste(colored, (0, 0), Image.fromarray(wet.astype(np.uint8) * 255))
-    _draw_national_arrows(base, echoes, frame, past, geometry, config, headers)
+    # The US view only runs when it's quiet near home, so its arrows are off by default.
+    if config.get("national_radar_arrows", False):
+        _draw_national_arrows(base, echoes, frame, past, geometry, config, headers)
 
     canvas = Image.new("RGB", (width, height), (255, 255, 255))
     canvas.paste(base, (0, 0))
-    info = ["US radar"]
+    info = []
     if frame.get("time"):
         info.append(_dt.fromtimestamp(frame["time"]).strftime("Radar: %-I:%M %p"))
-    info.append("Quiet near home")
     loc = config.get("forecast_location", {})
     lat, lon = loc.get("latitude"), loc.get("longitude")
     conditions = (fetch_current_conditions(lat, lon, headers)
@@ -4059,7 +4082,8 @@ def generate_weather_image(config, alert=None):
             rv_color = config.get("rainviewer_color_scheme", 4)
             # Pre-size to the exact radar canvas so mode scaling is a no-op
             rv_w = width - config.get("panel_width", 280) if radar_mode == "panel" else width
-            radar_img, rv_frame_ts = _fetch_rainviewer_image(rv_lat, rv_lon, rv_zoom, rv_w, radar_h, rv_color, headers, config,
+            radar_img, rv_frame_ts = _fetch_rainviewer_image(rv_lat, rv_lon, rv_zoom, rv_w, radar_h, rv_color, headers,
+                                                             {**config, "_alert_active": bool(alert)},
                                                              caption_out=radar_info if has_legend else None)
         if radar_img is None:
             logger.error("RainViewer fetch failed — falling back to the NWS %s radar image.", station)
