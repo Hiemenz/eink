@@ -2432,3 +2432,21 @@ class TestTextNeverHidesRadar:
         img = Image.new("RGB", (800, 480), (255, 255, 255))
         assert weather._draw_state_fact(img, np.ones((444, 800), dtype=bool), {}, 0) is None
         assert len(img.getcolors()) == 1
+
+
+def test_text_blocks_never_sit_on_the_us():
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from modules import weather
+    land = weather._us_land((800, 444))
+    layer = weather._overlay_layer((800, 480))
+    ImageDraw.Draw(layer).rectangle([300, 150, 449, 239], fill=(0, 0, 0))  # over the Plains
+    canvas = Image.new("RGB", (800, 480), (255, 255, 255))
+    taken = np.zeros((444, 800), dtype=bool)
+    assert weather._place_overlay(canvas, layer, np.zeros((444, 800), dtype=bool), taken,
+                                  protected=land)
+    assert (taken & land).sum() <= weather._OVERLAY_MAX_LAND
+    # With nowhere off the country to go, it is left off.
+    assert not weather._place_overlay(canvas, layer, np.zeros((444, 800), dtype=bool),
+                                      np.zeros((444, 800), dtype=bool),
+                                      protected=np.ones((444, 800), dtype=bool))
