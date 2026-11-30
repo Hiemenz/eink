@@ -2175,6 +2175,7 @@ def test_every_state_fact_fits_its_card(monkeypatch, postal):
 class TestStateTemperatures:
     @staticmethod
     def _draw(wet, response=None, error=None):
+        import numpy as np
         from unittest.mock import MagicMock, patch
         from PIL import Image
         from modules import weather
@@ -2186,7 +2187,9 @@ class TestStateTemperatures:
                 {"current": {"temperature_2m": 41.6}} for _ in params["latitude"].split(",")]
             return resp
         with patch("modules.weather.requests.get", side_effect=error or get) as mock:
-            weather._draw_state_temps(img, wet, {}, {})
+            taken = np.zeros(wet.shape, dtype=bool)
+            taken[316:, :284] = taken[271:, 644:] = True  # where text blocks sit
+            weather._draw_state_temps(img, wet, {}, {}, taken=taken)
         return img, mock
 
     def test_labels_dry_states_and_leaves_the_text_blocks_alone(self):
@@ -2375,3 +2378,57 @@ def test_national_view_includes_canada_and_the_islands_off_florida():
         visible = [r for r in rings[name]
                    if any(0 <= x < size[0] and 0 <= y < size[1] for x, y in r)]
         assert visible, name
+
+
+class TestTextNeverHidesRadar:
+    @staticmethod
+    def _block(at=(500, 340), size=(150, 90)):
+        from PIL import ImageDraw
+        from modules.weather import _overlay_layer
+        layer = _overlay_layer((800, 480))
+        ImageDraw.Draw(layer).rectangle(
+            [at, (at[0] + size[0] - 1, at[1] + size[1] - 1)], fill=(0, 0, 0))
+        return layer
+
+    @staticmethod
+    def _place(layer, wet, taken=None):
+        import numpy as np
+        from PIL import Image
+        from modules.weather import _place_overlay
+        taken = np.zeros(wet.shape, dtype=bool) if taken is None else taken
+        canvas = Image.new("RGB", (800, 480), (255, 255, 255))
+        return _place_overlay(canvas, layer, wet, taken), canvas, taken
+
+    def test_stays_put_over_clear_map(self):
+        import numpy as np
+        placed, canvas, taken = self._place(self._block(), np.zeros((444, 800), dtype=bool))
+        assert placed and canvas.getpixel((500, 340)) == (0, 0, 0) and taken.sum() == 150 * 90
+
+    def test_moves_off_radar(self):
+        import numpy as np
+        wet = np.zeros((444, 800), dtype=bool)
+        wet[300:, 450:700] = True  # rain where the block wants to be
+        placed, _, taken = self._place(self._block(), wet)
+        assert placed and taken.any() and not (taken & wet).any()
+
+    def test_avoids_other_blocks(self):
+        import numpy as np
+        other = np.zeros((444, 800), dtype=bool)
+        other[340:430, 500:650] = True
+        taken = other.copy()
+        placed, _, taken = self._place(self._block(), np.zeros((444, 800), dtype=bool), taken)
+        assert placed and (taken & ~other).sum() == 150 * 90
+
+    def test_hidden_when_radar_is_everywhere(self):
+        import numpy as np
+        placed, canvas, taken = self._place(self._block(), np.ones((444, 800), dtype=bool))
+        assert not placed and not taken.any() and len(canvas.getcolors()) == 1
+
+    def test_no_fact_or_filled_state_without_a_clear_spot(self, monkeypatch):
+        import numpy as np
+        from PIL import Image
+        from modules import weather
+        monkeypatch.setattr(weather, "_quiet_states", lambda wet: ["KS"])
+        img = Image.new("RGB", (800, 480), (255, 255, 255))
+        assert weather._draw_state_fact(img, np.ones((444, 800), dtype=bool), {}, 0) is None
+        assert len(img.getcolors()) == 1
