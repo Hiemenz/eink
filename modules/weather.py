@@ -922,8 +922,9 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
     appended, so the alert recolor keeps the gauges black on white while the
     labels take its colors.
 
-    alert: fill the bars black. Green, orange and red each match one of the alert
-    fields, which hides how full the garage is.
+    alert: fill the bars black inside a thick white frame. Green, orange and red
+    each match one of the alert fields, and the panel's red and green inks are so
+    dark that black touching them is hard to see.
     """
     height = canvas.size[1]
     if start_y > height - 110:  # never squeeze the hourly strip below usable height
@@ -970,14 +971,17 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
 
     by = start_y + label_h
     for x0, x1, pct in bars:
-        draw.rectangle([(x0, by), (x1, by + bar_h)], fill=WHITE, outline=BLACK, width=2)
+        draw.rectangle([(x0, by), (x1, by + bar_h)], fill=WHITE,
+                       outline=WHITE if alert else BLACK, width=2)
         if gauge_boxes is not None:
             gauge_boxes.append((x0, by, x1 + 1, by + bar_h + 1))
-        fill_w = int((x1 - x0 - 3) * pct)
+        inset = 4 if alert else 2
+        fill_w = int((x1 - x0 + 1 - 2 * inset) * pct)
         if fill_w > 0:
             color = (BLACK if alert else _PARK_GREEN if pct < 0.5
                      else _PARK_ORANGE if pct < 0.75 else _PARK_RED)
-            draw.rectangle([(x0 + 2, by + 2), (x0 + 1 + fill_w, by + bar_h - 2)], fill=color)
+            draw.rectangle([(x0 + inset, by + inset),
+                            (x0 + inset - 1 + fill_w, by + bar_h - inset)], fill=color)
     return start_y + row_h + 3
 
 
