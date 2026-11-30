@@ -2989,14 +2989,20 @@ def _draw_seven_color_legend(
     # --- color scale: a swatch per tier with its lower dBZ bound underneath ---
     scale_x = x1 - len(_SCALE_LABELS) * _SCALE_CELL_W - 6
     scale_font = _lfont(11)
+    swatch_top, swatch_bottom, label_y = y0 + 4, y0 + 18, y0 + 27
     if style:
-        draw.rectangle([(scale_x - 5, y0 + 2), (x1 - 2, H - 2)], fill=(255, 255, 255))
+        # An even colored border around the white box, with room inside it.
+        scale_x -= 3
+        box_right = scale_x + len(_SCALE_LABELS) * _SCALE_CELL_W + 5
+        draw.rounded_rectangle([(scale_x - 5, y0 + 3), (box_right, H - 4)], radius=4,
+                               fill=(255, 255, 255))
+        swatch_top, swatch_bottom, label_y = y0 + 6, y0 + 18, y0 + 26
     # "None" (white) is just the map background, so it gets no cell.
     for i, ((swatch_rgb, _, _), label) in enumerate(zip(_SEVEN_COLOR_LEGEND[1:], _SCALE_LABELS)):
         cx = scale_x + i * _SCALE_CELL_W
-        draw.rectangle([(cx, y0 + 4), (cx + _SCALE_CELL_W, y0 + 18)],
+        draw.rectangle([(cx, swatch_top), (cx + _SCALE_CELL_W, swatch_bottom)],
                        fill=swatch_rgb, outline=(0, 0, 0))
-        _text(cx + _SCALE_CELL_W // 2, y0 + 27, label, scale_font, (0, 0, 0), "mm",
+        _text(cx + _SCALE_CELL_W // 2, label_y, label, scale_font, (0, 0, 0), "mm",
               (255, 255, 255))
 
     # --- info rows --------------------------------------------------------
@@ -3015,7 +3021,7 @@ def _draw_seven_color_legend(
     left, right, min_gap = x0 + 6, scale_x - 8, 12
     # Largest size at which everything fits on two rows; at the smallest size
     # the least important (last) items are dropped.
-    for size in range(13, 8, -1):
+    for size in range(15 if style else 13, 8, -1):
         font = _lfont(size)
         rows, used, fits = [[]], 0.0, True
         for text, color in entries:

@@ -1993,7 +1993,7 @@ def test_alert_bottom_strip_takes_alert_color_with_key_on_white(level):
     y0 = 480 - weather._LEGEND_H
     scale_x = 520 - len(weather._SCALE_LABELS) * weather._SCALE_CELL_W - 6
     # Info text is white on the alert color, including entries with their own color.
-    assert {c for _, c in img.crop((0, y0 + 1, scale_x - 6, 480)).getcolors()} == {field, white}
+    assert {c for _, c in img.crop((0, y0 + 1, scale_x - 10, 480)).getcolors()} == {field, white}
     # White surrounds the color scale on every side, so no swatch touches the field.
-    for xy in [(scale_x - 3, y0 + 10), (518, y0 + 10), (scale_x + 5, y0 + 2), (scale_x + 5, 478)]:
+    for xy in [(scale_x - 6, y0 + 12), (515, y0 + 12), (scale_x + 5, y0 + 4), (scale_x + 5, 475)]:
         assert img.getpixel(xy) == white
