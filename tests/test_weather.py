@@ -2091,7 +2091,7 @@ def test_national_card_shows_temperature_and_garages_in_palette(monkeypatch):
     img = Image.new("RGB", (800, 480), (255, 255, 255))
     weather._draw_national_card(
         img, {"temp": 101, "weather_desc": "Thunderstorm with heavy hail",
-              "high_today": 104, "low_today": 78}, {}, 444)
+              "high_today": 104, "low_today": 78, "feels_like": 112}, {}, 444)
     left, top = 3, 444 - weather._NATIONAL_CARD_H - 3
     colors = {c for _, c in img.getcolors(1 << 20)}
     assert colors == {(255, 255, 255), (0, 0, 0), (255, 0, 0)}  # red: garages 90% full
@@ -2136,3 +2136,36 @@ def test_panel_leaves_room_for_the_parking_row_with_either_qr(qr_plain):
         Image.new("RGB", (800, 480), (255, 255, 255)), conditions, {}, 520, 280, header_h=21,
         qr_url="https://radar.weather.gov/ridge/standard/KOHX_loop.gif", qr_plain=qr_plain)
     assert end <= 480 - 110  # _draw_parking_bars skips the row below this
+
+
+def test_every_lower_48_state_has_a_fact():
+    from modules.election_common import _load_shapes
+    from modules.state_facts import STATE_FACTS
+    assert set(STATE_FACTS) == set(_load_shapes()) - {"AK", "HI", "DC"}
+
+
+def test_only_states_without_echo_count_as_quiet():
+    import numpy as np
+    from modules.weather import _quiet_states
+    wet = np.zeros((444, 800), dtype=bool)
+    assert len(_quiet_states(wet)) == 48
+    wet[:, 400:] = True  # rain over the whole eastern half
+    quiet = _quiet_states(wet)
+    assert "CA" in quiet and "NY" not in quiet and "FL" not in quiet
+    wet[:] = True
+    assert _quiet_states(wet) == []
+
+
+@pytest.mark.parametrize("postal", sorted(__import__("modules.state_facts").state_facts.STATE_FACTS))
+def test_every_state_fact_fits_its_card(monkeypatch, postal):
+    import numpy as np
+    from PIL import Image
+    from modules import weather
+    monkeypatch.setattr(weather, "_quiet_states", lambda wet: [postal])
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    weather._draw_state_fact(img, np.zeros((444, 800), dtype=bool), {}, 0)
+    left, top = 800 - weather._FACT_BOX_W - 2, 444 - weather._FACT_BOX_H - 3
+    assert {c for _, c in img.getcolors(1 << 20)} == {(255, 255, 255), (0, 0, 0)}
+    # Text stays clear of the card's right and bottom edges.
+    for edge in ((798, top, 800, 444), (left, 440, 800, 444)):
+        assert img.crop(edge).getcolors()[0][1] == (255, 255, 255) and len(img.crop(edge).getcolors()) == 1

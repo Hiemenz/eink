@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import qrcode
+from modules.state_facts import STATE_FACTS
 from modules.special_weather import ALERT_LEVELS, alert_headline, get_local_alert
 from eink_generator import load_config
 from modules.forecast import get_detailed_forecast, generate_forecast_image
@@ -3578,19 +3579,109 @@ def _albers_to_latlon(x: float, y: float) -> Tuple[float, float]:
     return lat, lon
 
 
-def _draw_state_outlines(img: Image.Image) -> None:
-    """Draw lower-48 state borders onto a national-view canvas (Web Mercator)."""
+def _national_state_rings(size: Tuple[int, int]) -> Dict[str, list]:
+    """Lower-48 state outlines as pixel rings on a national-view canvas (Web Mercator)."""
     scale = (2 ** _NATIONAL_ZOOM) * _RV_TILE_SIZE
     cx, cy = _merc_xy(_NATIONAL_LAT, _NATIONAL_LON, scale)
-    left, top = cx - img.width / 2.0, cy - img.height / 2.0
-    draw = ImageDraw.Draw(img)
+    left, top = cx - size[0] / 2.0, cy - size[1] / 2.0
+    shapes = {}
     for postal, rings in _load_shapes().items():
         if postal in ("AK", "HI"):
             continue
-        for ring in rings:
-            pts = [_merc_xy(*_albers_to_latlon(x, y), scale) for x, y in ring]
-            pts = [(x - left, y - top) for x, y in pts]
+        projected = [[_merc_xy(*_albers_to_latlon(x, y), scale) for x, y in ring] for ring in rings]
+        shapes[postal] = [[(x - left, y - top) for x, y in ring] for ring in projected]
+    return shapes
+
+
+def _draw_state_outlines(img: Image.Image) -> None:
+    """Draw lower-48 state borders onto a national-view canvas (Web Mercator)."""
+    draw = ImageDraw.Draw(img)
+    for rings in _national_state_rings(img.size).values():
+        for pts in rings:
             draw.line(pts + [pts[0]], fill=(0, 0, 0), width=1)
+
+
+# A state is quiet when no more than this share of it has echo on screen.
+_QUIET_STATE_MAX_WET = 0.005
+# The fun-fact card sits in the Atlantic, in the map's lower right.
+_FACT_BOX_W, _FACT_BOX_H = 154, 170
+
+
+def _quiet_states(wet: np.ndarray) -> List[str]:
+    """Postal codes of states with a fact and (almost) no echo, in `wet`'s pixels."""
+    height, width = wet.shape
+    quiet = []
+    for postal, rings in sorted(_national_state_rings((width, height)).items()):
+        if postal not in STATE_FACTS:
+            continue
+        mask = Image.new("1", (width, height), 0)
+        for pts in rings:
+            ImageDraw.Draw(mask).polygon(pts, fill=1)
+        inside = np.array(mask, dtype=bool)
+        if inside.any() and wet[inside].mean() <= _QUIET_STATE_MAX_WET:
+            quiet.append(postal)
+    return quiet
+
+
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> List[str]:
+    lines: List[str] = []
+    for word in text.split():
+        if lines and draw.textlength(f"{lines[-1]} {word}", font=font) <= width:
+            lines[-1] += f" {word}"
+        else:
+            lines.append(word)
+    return lines
+
+
+def _draw_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, radius: float, color) -> None:
+    points = []
+    for i in range(10):
+        r = radius if i % 2 == 0 else radius * 0.45
+        angle = math.radians(-90 + i * 36)
+        points.append((cx + r * math.cos(angle), cy + r * math.sin(angle)))
+    draw.polygon(points, fill=color)
+
+
+def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict, now: float) -> None:
+    """Star one rain-free state and show a fact about it. Changes every hour."""
+    if not config.get("national_state_facts", True):
+        return
+    quiet = _quiet_states(wet)
+    if not quiet:
+        return
+    # A stride that shares no factor with likely list lengths hops around the map.
+    postal = quiet[(int(now // 3600) * 7) % len(quiet)]
+    name, fact = STATE_FACTS[postal]
+    white, black = (255, 255, 255), (0, 0, 0)
+    draw = ImageDraw.Draw(canvas)
+
+    ring = max(_national_state_rings((wet.shape[1], wet.shape[0]))[postal], key=len)
+    xs, ys = zip(*ring)
+    sx, sy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    _draw_star(draw, sx, sy, 13, white)
+    _draw_star(draw, sx, sy, 10, black)
+
+    left, top = canvas.width - _FACT_BOX_W - 2, wet.shape[0] - _FACT_BOX_H - 3
+    box = (left, top, left + _FACT_BOX_W, top + _FACT_BOX_H)
+    draw.rectangle(box, fill=white)
+    _draw_star(draw, left + 11, top + 12, 9, black)
+    draw.text((left + 25, top + 4), "No rain in", fill=black,
+              font=get_font(14, bold=True, config=config))
+    text_w = _FACT_BOX_W - 8
+    for size in range(18, 11, -1):
+        name_font = get_font(size, bold=True, config=config)
+        if draw.textlength(name, font=name_font) <= text_w:
+            break
+    draw.text((left + 4, top + 25), name, fill=black, font=name_font)
+    for size in range(16, 9, -1):
+        font = get_font(size, bold=True, config=config)
+        lines = _wrap_text(draw, fact, font, text_w)
+        if (len(lines) * (size + 3) <= _FACT_BOX_H - 54
+                and all(draw.textlength(line, font=font) <= text_w for line in lines)):
+            break
+    for i, line in enumerate(lines):
+        draw.text((left + 4, top + 52 + i * (size + 3)), line, fill=black, font=font)
+    _snap_region_2color(canvas, (box[0], box[1], box[2] + 1, box[3] + 1), white, black)
 
 
 # Storms barely move between neighboring frames at this zoom, so motion is tracked
@@ -3675,7 +3766,7 @@ def _draw_national_arrows(base: Image.Image, echoes: Image.Image, frame: dict, p
 
 
 # The card sits in the map's bottom-left corner, which is Pacific and Mexico.
-_NATIONAL_CARD_W, _NATIONAL_CARD_H = 280, 112
+_NATIONAL_CARD_W, _NATIONAL_CARD_H = 280, 125
 
 
 def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]],
@@ -3691,19 +3782,24 @@ def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]
     draw.rectangle(box, fill=white, outline=black, width=2)
     if conditions:
         temp = f"{conditions['temp']}°"
-        temp_font = get_font(58, bold=True, config=config)
+        temp_font = get_font(74, bold=True, config=config)
         ink = draw.textbbox((0, 0), temp, font=temp_font)
-        draw.text((box[0] + 9 - ink[0], top + 9 - ink[1]), temp, fill=black, font=temp_font)
-        text_x = box[0] + 9 + ink[2] - ink[0] + 12
-        small = get_font(15, bold=True, config=config)
-        for i, line in enumerate((conditions["weather_desc"],
-                                  f"H {conditions['high_today']}°  L {conditions['low_today']}°")):
-            while line and draw.textlength(line, font=small) > box[2] - 6 - text_x:
+        draw.text((box[0] + 8 - ink[0], top + 10 - ink[1]), temp, fill=black, font=temp_font)
+        text_x = box[0] + 8 + ink[2] - ink[0] + 10
+        lines = (conditions["weather_desc"],
+                 f"H {conditions['high_today']}° L {conditions['low_today']}°",
+                 f"Feels {conditions['feels_like']}°")
+        for i, line in enumerate(lines):
+            for size in range(20, 11, -1):  # each line as large as fits beside the temperature
+                font = get_font(size, bold=True, config=config)
+                if draw.textlength(line, font=font) <= box[2] - 4 - text_x:
+                    break
+            while line and draw.textlength(line, font=font) > box[2] - 4 - text_x:
                 line = line[:-1]
-            draw.text((text_x, top + 13 + i * 21), line, fill=black, font=small)
-        _snap_region_2color(canvas, (box[0] + 2, top + 2, box[2] - 1, top + 62), white, black)
+            draw.text((text_x, top + 9 + i * 23), line, fill=black, font=font)
+        _snap_region_2color(canvas, (box[0] + 2, top + 2, box[2] - 1, top + 76), white, black)
     if garages:
-        _draw_parking_bars(canvas, config, box[0], _NATIONAL_CARD_W, top + 64, reserve_below=0)
+        _draw_parking_bars(canvas, config, box[0], _NATIONAL_CARD_W, top + 77, reserve_below=0)
 
 
 def _render_national_radar(config: dict, headers: dict, output_path: str) -> bool:
@@ -3756,6 +3852,7 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     conditions = (fetch_current_conditions(lat, lon, headers)
                   if lat is not None and lon is not None else None)
     _draw_national_card(canvas, conditions, config, radar_h)
+    _draw_state_fact(canvas, wet, config, time.time())
     # The card already shows the first two items (temperature, high and low).
     _draw_seven_color_legend(canvas, frame.get("time"), "US", config,
                              info_lines=info + _weather_info_items(config, headers)[2:])
