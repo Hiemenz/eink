@@ -2098,7 +2098,7 @@ def test_national_card_shows_temperature_and_garages_in_palette(monkeypatch):
     # Everything stays inside the card, above the bottom strip.
     outside = img.copy()
     outside.paste((255, 255, 255), (left, top - 20, left + weather._NATIONAL_CARD_W + 1, 442))
-    assert (0, 0, 0) in {c for _, c in img.crop((left, top - 20, 80, top)).getcolors()}  # "Home"
+    assert (0, 0, 0) in {c for _, c in img.crop((left, top - 20, 80, top)).getcolors()}  # the place label
     assert outside.getcolors() == [(800 * 480, (255, 255, 255))]
 
 
@@ -2207,3 +2207,24 @@ class TestStateTemperatures:
         import numpy as np
         img, _ = self._draw(np.zeros((444, 800), dtype=bool), error=OSError("down"))
         assert len(img.getcolors()) == 1
+
+
+def test_national_place_label_keeps_its_comma_tail(monkeypatch):
+    from PIL import Image, ImageDraw
+    from modules import weather
+    from utils import get_font
+    config = {"forecast_location": {"name": "Franklin, TN"}, "parking_inset": False}
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    weather._draw_national_card(img, {"temp": 46, "weather_desc": "Overcast", "high_today": 59,
+                                      "low_today": 46}, config, 444)
+    # The label drawn alone must survive intact on the finished card.
+    alone = Image.new("RGB", (800, 480), (255, 255, 255))
+    draw = ImageDraw.Draw(alone)
+    draw.fontmode = "1"
+    at = (11, 444 - weather._NATIONAL_CARD_H - 3 + 1)
+    draw.text(at, "Franklin, TN", fill=(0, 0, 0), font=get_font(21, bold=True, config=config),
+              anchor="ls")
+    ink = [(x, y) for x in range(0, 200) for y in range(at[1] - 30, at[1] + 10)
+           if alone.getpixel((x, y)) == (0, 0, 0)]
+    assert max(y for _, y in ink) > at[1]  # the comma really does drop below the baseline
+    assert all(img.getpixel(xy) == (0, 0, 0) for xy in ink)

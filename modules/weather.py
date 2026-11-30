@@ -3865,10 +3865,11 @@ def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]
     if conditions:
         # Says whose weather this is; it sits just above the block, over open ocean.
         label_font = get_font(21, bold=True, config=config)
-        label_at = (box[0] + 8, top + 6)
-        bb = draw.textbbox(label_at, "Home", font=label_font, anchor="ls")
-        clear((box[0], bb[1] - 3, bb[2] + 4, bb[3] + 2))
-        draw.text(label_at, "Home", fill=black, font=label_font, anchor="ls")
+        label_at = (box[0] + 8, top + 1)  # high enough that a comma's tail clears the temperature
+        place = (config.get("forecast_location") or {}).get("name") or "Home"
+        bb = draw.textbbox(label_at, place, font=label_font, anchor="ls")
+        clear((box[0], bb[1] - 3, bb[2] + 4, bb[3]))
+        draw.text(label_at, place, fill=black, font=label_font, anchor="ls")
         temp = f"{conditions['temp']}°"
         temp_font = get_font(74, bold=True, config=config)
         ink = draw.textbbox((0, 0), temp, font=temp_font)
