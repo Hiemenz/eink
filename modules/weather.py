@@ -3721,6 +3721,17 @@ def _map_ink(canvas: Image.Image, height: int,
 _NO_PAINT = (1, 2, 3)
 _OVERLAY_MAX_WET = 40     # echo pixels a text block may cover: stray specks only
 _OVERLAY_BUSY_INK = 250   # more map linework than this under a block: look for a calmer spot
+_OVERLAY_MAX_LAND = 40    # US pixels a block may cover: a touch of the border at most
+
+
+def _us_land(size: Tuple[int, int]) -> np.ndarray:
+    """Mask of the lower 48 on a national-view canvas: text blocks stay off it."""
+    mask = Image.new("1", size, 0)
+    draw = ImageDraw.Draw(mask)
+    for rings in _national_state_rings(size).values():
+        for pts in rings:
+            draw.polygon(pts, fill=1)
+    return np.array(mask, dtype=bool)
 
 
 def _overlay_layer(size: Tuple[int, int]) -> Image.Image:
@@ -3728,13 +3739,13 @@ def _overlay_layer(size: Tuple[int, int]) -> Image.Image:
 
 
 def _place_overlay(canvas: Image.Image, layer: Image.Image, wet: np.ndarray,
-                   taken: np.ndarray) -> bool:
+                   taken: np.ndarray, protected: Optional[np.ndarray] = None) -> bool:
     """Put a text block where it covers no radar and no other block.
 
     Stays where it was drawn if that is clear. Otherwise it searches the whole
     map, favoring spots close to there with little linework underneath. Marks the
     block's pixels in `taken`. False, drawing nothing, if every spot would hide
-    radar.
+    radar or cover `protected` pixels. Canada, Mexico and water are fair game.
     """
     height, width = wet.shape
     pixels = np.array(layer)[:height]
@@ -3754,6 +3765,8 @@ def _place_overlay(canvas: Image.Image, layer: Image.Image, wet: np.ndarray,
             break  # everything farther away scores worse
         rows, cols = ys + (y - y0), xs + (x - x0)
         if wet[rows, cols].sum() > _OVERLAY_MAX_WET or taken[rows, cols].any():
+            continue
+        if protected is not None and protected[rows, cols].sum() > _OVERLAY_MAX_LAND:
             continue
         busy = int(lines[rows, cols].sum())
         at_home = distance == 0 and busy <= _OVERLAY_BUSY_INK
@@ -3847,7 +3860,8 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict, now: fl
         ImageDraw.Draw(state).polygon(pts, fill=1)
     blocked = taken | np.array(state, dtype=bool)  # never over the state it describes
     before = blocked.copy()
-    if not _place_overlay(canvas, layer, wet, blocked):
+    if not _place_overlay(canvas, layer, wet, blocked,
+                          protected=_us_land((canvas.width, height))):
         return None
     taken |= blocked & ~before
     _fill_state(canvas, shapes[postal], height)
@@ -4133,7 +4147,9 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     taken_below[radar_h:, _NATIONAL_CARD_W + 10:] = True  # the strip's keys
     card = _overlay_layer(canvas.size)
     _draw_national_card(card, conditions, config, radar_h)
-    if not _place_overlay(canvas, card, wet_below, taken_below):
+    land_below = np.zeros_like(wet_below)
+    land_below[:radar_h] = _us_land((width, radar_h))
+    if not _place_overlay(canvas, card, wet_below, taken_below, protected=land_below):
         logger.info("National radar: no clear spot for the home conditions")
     taken = taken_below[:radar_h].copy()
     featured = _draw_state_fact(canvas, wet, config, time.time(), taken=taken)
