@@ -123,24 +123,35 @@ def draw_front(draw, kind: str, points) -> None:
         draw_pip(draw, shape, point, along, color, side)
 
 
-KEY_ROW_H = 19
+KEY_ROW_H, KEY_TITLE_H = 21, 24
+_KEY_LINE_W, _KEY_GAP = 30, 8  # sample line length, and the space before its name
 
 
-def draw_key(draw, kinds, x: int, y: int, font, background=(255, 255, 255)) -> None:
-    """A key for `kinds`, one per row, with its top left corner at (x, y).
+def draw_key(draw, kinds, x: int, y: int, font, title_font,
+             background=(255, 255, 255)) -> None:
+    """A titled key for `kinds`, one per row, with its top left corner at (x, y).
 
-    `background` is painted behind each row only.
+    The title is centered over the rows, whose samples and names line up in two
+    columns. `background` is painted behind the words and samples only.
     """
+    text_x = x + _KEY_LINE_W + _KEY_GAP
+    widest = max(int(draw.textlength(FRONT_STYLES[k][0], font=font)) for k in kinds)
+    middle_x = (x + text_x + widest) // 2
+    box = draw.textbbox((middle_x, y + KEY_TITLE_H // 2), "Fronts", font=title_font, anchor="mm")
+    draw.rectangle([box[0] - 3, y, box[2] + 3, y + KEY_TITLE_H - 1], fill=background)
+    draw.text((middle_x, y + KEY_TITLE_H // 2), "Fronts", fill=BLACK, font=title_font, anchor="mm")
     for row, kind in enumerate(kinds):
-        middle = y + row * KEY_ROW_H + KEY_ROW_H // 2
+        top = y + KEY_TITLE_H + row * KEY_ROW_H
+        middle = top + KEY_ROW_H // 2
         name = FRONT_STYLES[kind][0]
-        right = x + 27 + int(draw.textlength(name, font=font))
-        draw.rectangle([x - 2, y + row * KEY_ROW_H, right + 2, y + (row + 1) * KEY_ROW_H - 1],
-                       fill=background)
-        draw.line([(x, middle + 3), (x + 22, middle + 3)], fill=FRONT_STYLES[kind][1], width=2)
+        draw.rectangle([x - 2, top, text_x + int(draw.textlength(name, font=font)) + 2,
+                        top + KEY_ROW_H - 1], fill=background)
+        line_y = middle + 3  # below center, so the symbols above it look centered
+        draw.line([(x, line_y), (x + _KEY_LINE_W, line_y)], fill=FRONT_STYLES[kind][1], width=2)
         if kind == "STNRY":
-            draw.line([(x + 11, middle + 3), (x + 22, middle + 3)], fill=RED, width=2)
-        for index, offset in enumerate((6, 16)):
+            draw.line([(x + _KEY_LINE_W // 2, line_y), (x + _KEY_LINE_W, line_y)],
+                      fill=RED, width=2)
+        for index, offset in enumerate((8, 22)):
             shape, color, side = _symbol(kind, index)
-            draw_pip(draw, shape, (x + offset, middle + 3), (1.0, 0.0), color, side)
-        draw.text((x + 27, middle), name, fill=BLACK, font=font, anchor="lm")
+            draw_pip(draw, shape, (x + offset, line_y), (1.0, 0.0), color, side)
+        draw.text((text_x, middle), name, fill=BLACK, font=font, anchor="lm")

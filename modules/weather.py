@@ -3670,7 +3670,7 @@ def _draw_national_fronts(base: Image.Image, fronts: list) -> None:
 
 
 # The fronts key's usual spot: in the Atlantic, beside New York.
-_FRONT_KEY_AT = (704, 160)
+_FRONT_KEY_AT = (692, 156)
 
 
 def _draw_front_key(canvas: Image.Image, fronts: list, wet: np.ndarray, config: dict,
@@ -3682,7 +3682,8 @@ def _draw_front_key(canvas: Image.Image, fronts: list, wet: np.ndarray, config: 
     layer = _overlay_layer(canvas.size)
     draw = ImageDraw.Draw(layer)
     draw.fontmode = "1"
-    draw_key(draw, kinds, *_FRONT_KEY_AT, get_font(14, bold=True, config=config))
+    draw_key(draw, kinds, *_FRONT_KEY_AT, get_font(14, bold=True, config=config),
+             get_font(18, bold=True, config=config))
     height, width = wet.shape
     if not _place_overlay(canvas, layer, wet, taken, protected=_us_land((width, height))):
         logger.info("National radar: no clear spot for the fronts key")
