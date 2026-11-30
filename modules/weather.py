@@ -3666,23 +3666,31 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict, now: fl
     left, top = canvas.width - _FACT_BOX_W - 2, wet.shape[0] - _FACT_BOX_H - 3
     box = (left, top, left + _FACT_BOX_W, top + _FACT_BOX_H)
     draw.rectangle(box, fill=white)
-    _draw_star(draw, left + 11, top + 12, 9, black)
-    draw.text((left + 25, top + 4), "No rain in", fill=black,
-              font=get_font(14, bold=True, config=config))
+    # A centered stack: the star (matching the one on the map), the state, the fact.
     text_w = _FACT_BOX_W - 8
-    for size in range(18, 11, -1):
+    for size in range(21, 11, -1):
         name_font = get_font(size, bold=True, config=config)
         if draw.textlength(name, font=name_font) <= text_w:
             break
-    draw.text((left + 4, top + 25), name, fill=black, font=name_font)
+    name_top, fact_top = 30, 66  # offsets from the top of the box
     for size in range(16, 9, -1):
         font = get_font(size, bold=True, config=config)
+        line_h = size + 4
+        # Narrow the wrap while the line count holds, so no word is left on its own.
         lines = _wrap_text(draw, fact, font, text_w)
-        if (len(lines) * (size + 3) <= _FACT_BOX_H - 54
+        for width in range(text_w - 4, text_w // 2, -4):
+            narrower = _wrap_text(draw, fact, font, width)
+            if len(narrower) > len(lines):
+                break
+            lines = narrower
+        if (len(lines) * line_h <= _FACT_BOX_H - fact_top
                 and all(draw.textlength(line, font=font) <= text_w for line in lines)):
             break
+    middle = left + _FACT_BOX_W // 2
+    _draw_star(draw, middle, top + 13, 11, black)
+    draw.text((middle, top + name_top), name, fill=black, font=name_font, anchor="ma")
     for i, line in enumerate(lines):
-        draw.text((left + 4, top + 52 + i * (size + 3)), line, fill=black, font=font)
+        draw.text((middle, top + fact_top + i * line_h), line, fill=black, font=font, anchor="ma")
     _snap_region_2color(canvas, (box[0], box[1], box[2] + 1, box[3] + 1), white, black)
 
 
