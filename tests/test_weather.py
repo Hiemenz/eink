@@ -1424,7 +1424,7 @@ class TestAlertPanelInversionAndParkingInset:
 
     @pytest.mark.parametrize("field", [(255, 0, 0), (255, 128, 0), (0, 255, 0)])
     @pytest.mark.parametrize("occupied", [40, 60, 90])
-    def test_alert_parking_gauges_are_black_on_white_on_every_field(self, monkeypatch, field, occupied):
+    def test_alert_parking_fill_is_framed_in_white_on_every_field(self, monkeypatch, field, occupied):
         from PIL import Image
         from modules import weather
         monkeypatch.setattr(weather, "_get_parking_garages",
@@ -1435,7 +1435,11 @@ class TestAlertPanelInversionAndParkingInset:
         weather._snap_panel_bw(img, (521, 21, 800, 480), alert_bg=field, keep_boxes=gauges)
         [(x0, y0, x1, y1)] = gauges
         assert {c for _, c in img.crop(gauges[0]).getcolors()} == {(0, 0, 0), (255, 255, 255)}
-        assert img.getpixel((x0, y0 + 9)) == (0, 0, 0)               # outline stays black
+        ring = img.crop(gauges[0])
+        w, h = ring.size
+        assert all(ring.getpixel((x, y)) == (255, 255, 255)          # black never touches the field
+                   for x in range(w) for y in range(h)
+                   if min(x, y, w - 1 - x, h - 1 - y) < 4)
         assert img.getpixel((x0 + 4, y0 + 9)) == (0, 0, 0)           # fill
         assert img.getpixel((x1 - 4, y0 + 9)) == (255, 255, 255)     # empty part
         labels = {c for _, c in img.crop((528, 300, 792, y0)).getcolors()}

@@ -38,3 +38,6 @@
 
 ## Check kept colors against every alert field
 - The parking fills stayed green, orange and red on alert screens, so each matched one panel color and vanished from across the room. Render any colored element on all three alert fields at low and high values.
+- The panel's red and green inks are very dark, so black touching them is hard to see (the PNG preview
+  shows them bright). On those fields, separate black from the background with a thick white frame, and
+  preview with darkened colors.
