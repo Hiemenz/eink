@@ -3594,6 +3594,8 @@ def _resolve_radar_mode(config: dict, headers: dict) -> str:
 _NATIONAL_LAT, _NATIONAL_LON, _NATIONAL_ZOOM = 36.2, -96.0, 3
 _CUBA_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           "data", "cuba_outline.json")
+# Canada's provinces, the Bahamas and the Florida Keys (Natural Earth).
+_NEIGHBORS_FILE = os.path.join(os.path.dirname(_CUBA_FILE), "neighbor_outlines.json")
 
 # d3 geoAlbersUsa constants that data/us_states_albers.json was projected with
 # (lower 48 only; Alaska and Hawaii are separate insets).
@@ -3629,22 +3631,36 @@ def _national_state_rings(size: Tuple[int, int]) -> Dict[str, list]:
     return shapes
 
 
-def _cuba_ring(size: Tuple[int, int]) -> list:
-    """Cuba's main island as a pixel ring on a national-view canvas."""
-    with open(_CUBA_FILE) as f:
-        outline = json.load(f)["outline_lon_lat"]
+def _national_pixels(outline: list, size: Tuple[int, int]) -> list:
+    """[lon, lat] points as pixels on a national-view canvas."""
     scale = (2 ** _NATIONAL_ZOOM) * _RV_TILE_SIZE
     cx, cy = _merc_xy(_NATIONAL_LAT, _NATIONAL_LON, scale)
     pixels = [_merc_xy(lat, lon, scale) for lon, lat in outline]
     return [(x - cx + size[0] / 2.0, y - cy + size[1] / 2.0) for x, y in pixels]
 
 
+def _cuba_ring(size: Tuple[int, int]) -> list:
+    """Cuba's main island as a pixel ring on a national-view canvas."""
+    with open(_CUBA_FILE) as f:
+        return _national_pixels(json.load(f)["outline_lon_lat"], size)
+
+
+def _neighbor_rings(size: Tuple[int, int]) -> Dict[str, list]:
+    with open(_NEIGHBORS_FILE) as f:
+        data = json.load(f)
+    return {name: [_national_pixels(ring, size) for ring in data[name]]
+            for name in ("canada", "bahamas", "florida_keys")}
+
+
 def _draw_state_outlines(img: Image.Image) -> None:
-    """Draw lower-48 state borders and Cuba onto a national-view canvas (Web Mercator)."""
+    """Draw the lower 48, Canada, Cuba and the islands off Florida (Web Mercator)."""
     draw = ImageDraw.Draw(img)
     rings = [ring for state in _national_state_rings(img.size).values() for ring in state]
-    for pts in rings + [_cuba_ring(img.size)]:
+    neighbors = _neighbor_rings(img.size)
+    for pts in rings + [_cuba_ring(img.size)] + neighbors["canada"] + neighbors["bahamas"]:
         draw.line(pts + [pts[0]], fill=(0, 0, 0), width=1)
+    for pts in neighbors["florida_keys"]:  # too small to read as outlines
+        draw.polygon(pts, fill=(0, 0, 0), outline=(0, 0, 0))
 
 
 def _draw_national_fronts(base: Image.Image, fronts: list) -> None:
@@ -3738,7 +3754,6 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict,
 
     left, top = canvas.width - _FACT_BOX_W - 2, wet.shape[0] - _FACT_BOX_H - 3
     box = (left, top, left + _FACT_BOX_W, top + _FACT_BOX_H)
-    draw.rectangle(box, fill=white)
     # A centered stack: the state, then the fact.
     text_w = _FACT_BOX_W - 8
     for size in range(21, 11, -1):
@@ -3760,9 +3775,14 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict,
                 and all(draw.textlength(line, font=font) <= text_w for line in lines)):
             break
     middle = left + _FACT_BOX_W // 2
-    draw.text((middle, top + name_top), name, fill=black, font=name_font, anchor="ma")
-    for i, line in enumerate(lines):
-        draw.text((middle, top + fact_top + i * line_h), line, fill=black, font=font, anchor="ma")
+    stack = [(top + name_top, name, name_font)] + [
+        (top + fact_top + i * line_h, line, font) for i, line in enumerate(lines)]
+    # White only behind the words, so the islands below them stay on the map.
+    for y, text, text_font in stack:
+        bb = draw.textbbox((middle, y), text, font=text_font, anchor="ma")
+        draw.rectangle((bb[0] - 3, bb[1] - 3, bb[2] + 2, bb[3] + 2), fill=white)
+    for y, text, text_font in stack:
+        draw.text((middle, y), text, fill=black, font=text_font, anchor="ma")
     _snap_region_2color(canvas, (box[0], box[1], box[2] + 1, box[3] + 1), white, black)
     return postal, spots[postal]
 
