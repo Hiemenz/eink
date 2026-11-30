@@ -3706,13 +3706,65 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> List[s
     return lines
 
 
-def _map_ink(canvas: Image.Image, height: int, config: dict) -> np.ndarray:
-    """Map pixels already in use, counting the mostly white text blocks."""
+def _map_ink(canvas: Image.Image, height: int,
+             taken: Optional[np.ndarray] = None) -> np.ndarray:
+    """Map pixels already in use, including the white behind placed text (`taken`)."""
     ink = (np.array(canvas)[:height] != 255).any(axis=-1)
-    ink[height - _NATIONAL_CARD_H - 3:, :_NATIONAL_CARD_W + 4] = True
-    if config.get("national_state_facts", True):
-        ink[height - _FACT_BOX_H - 3:, canvas.width - _FACT_BOX_W - 2:] = True
-    return ink
+    return ink if taken is None else ink | taken
+
+
+# A text block is drawn on its own layer of this unused color, so that exactly the
+# pixels it paints can be measured against the radar before it goes on the map.
+_NO_PAINT = (1, 2, 3)
+_OVERLAY_MAX_WET = 40     # echo pixels a text block may cover: stray specks only
+_OVERLAY_BUSY_INK = 250   # more map linework than this under a block: look for a calmer spot
+
+
+def _overlay_layer(size: Tuple[int, int]) -> Image.Image:
+    return Image.new("RGB", size, _NO_PAINT)
+
+
+def _place_overlay(canvas: Image.Image, layer: Image.Image, wet: np.ndarray,
+                   taken: np.ndarray) -> bool:
+    """Put a text block where it covers no radar and no other block.
+
+    Stays where it was drawn if that is clear. Otherwise it searches the whole
+    map, favoring spots close to there with little linework underneath. Marks the
+    block's pixels in `taken`. False, drawing nothing, if every spot would hide
+    radar.
+    """
+    height, width = wet.shape
+    pixels = np.array(layer)[:height]
+    ys, xs = np.nonzero((pixels != _NO_PAINT).any(axis=-1))
+    if not len(xs):
+        return False
+    x0, y0 = int(xs.min()), int(ys.min())
+    w, h = int(xs.max()) - x0 + 1, int(ys.max()) - y0 + 1
+    lines = (np.array(canvas)[:height] != 255).any(axis=-1) & ~wet
+    grid = [(x, y) for y in [*range(2, height - h - 2, 10), height - h - 2]
+            for x in [*range(3, width - w - 2, 10), width - w - 2] if x >= 0 and y >= 0]
+    grid.sort(key=lambda spot: math.hypot(spot[0] - x0, spot[1] - y0))
+    best = None  # (score, rows, cols)
+    for x, y in [(x0, y0)] + grid:
+        distance = math.hypot(x - x0, y - y0)
+        if best and distance * 0.5 >= best[0]:
+            break  # everything farther away scores worse
+        rows, cols = ys + (y - y0), xs + (x - x0)
+        if wet[rows, cols].sum() > _OVERLAY_MAX_WET or taken[rows, cols].any():
+            continue
+        busy = int(lines[rows, cols].sum())
+        at_home = distance == 0 and busy <= _OVERLAY_BUSY_INK
+        score = 0 if at_home else busy + distance * 0.5
+        if best is None or score < best[0]:
+            best = (score, rows, cols)
+    if best is None:
+        return False
+    _, rows, cols = best
+    out = np.array(canvas)
+    out[rows, cols] = pixels[ys, xs]
+    canvas.paste(Image.fromarray(out, "RGB"))
+    taken[rows, cols] = True
+    return True
 
 
 def _fill_state(canvas: Image.Image, rings: list, height: int) -> None:
@@ -3726,11 +3778,14 @@ def _fill_state(canvas: Image.Image, rings: list, height: int) -> None:
     canvas.paste(Image.fromarray(pixels, "RGB"))
 
 
-def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict,
-                     now: float) -> Optional[Tuple[str, Optional[Tuple[int, int]]]]:
+def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict, now: float,
+                     taken: Optional[np.ndarray] = None
+                     ) -> Optional[Tuple[str, Optional[Tuple[int, int]]]]:
     """Fill in one rain-free state and show a fact about it. Changes every hour.
 
-    Returns (postal, where its temperature fits or None), or None if nothing was drawn.
+    The text goes where it hides no radar (see `_place_overlay`); with no such
+    spot, neither the fact nor the filled state is drawn. Returns (postal, where
+    its temperature fits or None), or None if nothing was drawn.
     """
     if not config.get("national_state_facts", True):
         return None
@@ -3738,8 +3793,10 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict,
     if not quiet:
         return None
     height = wet.shape[0]
+    if taken is None:
+        taken = np.zeros(wet.shape, dtype=bool)
     shapes = _national_state_rings((wet.shape[1], height))
-    ink = _map_ink(canvas, height, config)
+    ink = _map_ink(canvas, height, taken)
     spots = {p: _temp_spot(shapes[p], ink) for p in quiet}
     # Prefer states big and clear enough to hold their temperature.
     choices = [p for p in quiet if spots[p]] or quiet
@@ -3747,13 +3804,11 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict,
     postal = choices[(int(now // 3600) * 7) % len(choices)]
     name, fact = STATE_FACTS[postal]
     white, black = (255, 255, 255), (0, 0, 0)
-    draw = ImageDraw.Draw(canvas)
-
-    _fill_state(canvas, shapes[postal], height)
-    draw = ImageDraw.Draw(canvas)
+    layer = _overlay_layer(canvas.size)
+    draw = ImageDraw.Draw(layer)
+    draw.fontmode = "1"
 
     left, top = canvas.width - _FACT_BOX_W - 2, wet.shape[0] - _FACT_BOX_H - 3
-    box = (left, top, left + _FACT_BOX_W, top + _FACT_BOX_H)
     # A centered stack: the state, then the fact.
     text_w = _FACT_BOX_W - 8
     for size in range(21, 11, -1):
@@ -3783,8 +3838,18 @@ def _draw_state_fact(canvas: Image.Image, wet: np.ndarray, config: dict,
         draw.rectangle((bb[0] - 3, bb[1] - 3, bb[2] + 2, bb[3] + 2), fill=white)
     for y, text, text_font in stack:
         draw.text((middle, y), text, fill=black, font=text_font, anchor="ma")
-    _snap_region_2color(canvas, (box[0], box[1], box[2] + 1, box[3] + 1), white, black)
-    return postal, spots[postal]
+
+    state = Image.new("1", (canvas.width, height), 0)
+    for pts in shapes[postal]:
+        ImageDraw.Draw(state).polygon(pts, fill=1)
+    blocked = taken | np.array(state, dtype=bool)  # never over the state it describes
+    before = blocked.copy()
+    if not _place_overlay(canvas, layer, wet, blocked):
+        return None
+    taken |= blocked & ~before
+    _fill_state(canvas, shapes[postal], height)
+    # The text may have moved, or the spot may now be under it.
+    return postal, _temp_spot(shapes[postal], (wet | taken))
 
 
 def _temp_spot(rings: list, ink: np.ndarray) -> Optional[Tuple[int, int]]:
@@ -3813,7 +3878,8 @@ def _temp_spot(rings: list, ink: np.ndarray) -> Optional[Tuple[int, int]]:
 
 
 def _draw_state_temps(canvas: Image.Image, wet: np.ndarray, config: dict, headers: dict,
-                      featured: Optional[Tuple[str, Optional[Tuple[int, int]]]] = None) -> None:
+                      featured: Optional[Tuple[str, Optional[Tuple[int, int]]]] = None,
+                      taken: Optional[np.ndarray] = None) -> None:
     """Write the current temperature inside each rain-free state with room for it.
 
     The featured (filled-in) state's temperature is written in white.
@@ -3821,7 +3887,7 @@ def _draw_state_temps(canvas: Image.Image, wet: np.ndarray, config: dict, header
     if not config.get("national_state_temps", True):
         return
     height, width = wet.shape
-    ink = _map_ink(canvas, height, config)
+    ink = _map_ink(canvas, height, taken)
     shapes = _national_state_rings((width, height))
     skip = featured[0] if featured else None
     spots = [spot for postal in _quiet_states(wet)
@@ -4048,9 +4114,15 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     lat, lon = loc.get("latitude"), loc.get("longitude")
     conditions = (fetch_current_conditions(lat, lon, headers)
                   if lat is not None and lon is not None else None)
-    _draw_national_card(canvas, conditions, config, radar_h)
-    featured = _draw_state_fact(canvas, wet, config, time.time())
-    _draw_state_temps(canvas, wet, config, headers, featured=featured)  # last, to avoid everything else
+    # Text never hides radar: each block moves to a clear spot, or is left off.
+    taken = np.zeros(wet.shape, dtype=bool)
+    card = _overlay_layer(canvas.size)
+    _draw_national_card(card, conditions, config, radar_h)
+    if not _place_overlay(canvas, card, wet, taken):
+        logger.info("National radar: no clear spot for the home conditions")
+    featured = _draw_state_fact(canvas, wet, config, time.time(), taken=taken)
+    _draw_state_temps(canvas, wet, config, headers, featured=featured,
+                      taken=taken)  # last, to avoid everything else
     # The card already shows the first two items (temperature, high and low).
     _draw_seven_color_legend(canvas, frame.get("time"), "US", config, divider=False,
                              front_kinds=[k for k in FRONT_STYLES if any(f[0] == k for f in fronts)],
