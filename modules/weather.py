@@ -4,7 +4,7 @@ import requests
 import io
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import qrcode
 from modules.fronts import FRONT_STYLES, draw_front, draw_key, fetch_fronts
 from modules.state_facts import STATE_FACTS
@@ -4093,6 +4093,57 @@ def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]
                            rounded=True)
 
 
+def _map_below_strip(size: Tuple[int, int], frame: dict, fronts: list, config: dict,
+                     headers: dict) -> Image.Image:
+    """The part of the national map that continues behind the bottom strip.
+
+    `size` is the whole screen. Returns its bottom `_LEGEND_H` rows, lined up with
+    the main map above: outlines and fronts, with radar over them when available.
+    """
+    width, height = size
+    map_h = height - _LEGEND_H
+    # Maps are centered on their own middle, so making this one two strips taller
+    # than the main map puts the strip's rows at its very bottom.
+    tall_h = map_h + 2 * _LEGEND_H
+    tall = Image.new("RGB", (width, tall_h), (255, 255, 255))
+    _draw_state_outlines(tall)
+    _draw_national_fronts(tall, fronts)
+    try:
+        tx_min, ty_min, tx_max, ty_max, crop_x, crop_y = _rv_tile_geometry(
+            _NATIONAL_LAT, _NATIONAL_LON, _NATIONAL_ZOOM, width, tall_h, _RV_TILE_SIZE)
+        echoes = _fetch_rv_frame(
+            frame["path"], tx_min, ty_min, tx_max, ty_max, _NATIONAL_ZOOM, _RV_TILE_SIZE,
+            config.get("rainviewer_color_scheme", 4), headers, crop_x, crop_y,
+            width, tall_h, strict=True)
+        flat = Image.new("RGBA", echoes.size, (255, 255, 255, 255))
+        flat.alpha_composite(echoes)
+        colored = _remap_radar_seven_color(flat.convert("RGB"))
+        wet = (np.array(colored) != 255).any(axis=2)
+        tall.paste(colored, (0, 0), Image.fromarray(wet.astype(np.uint8) * 255))
+    except _RVTileError as e:
+        logger.warning("National radar: no echo behind the bottom strip: %s", e)
+    return tall.crop((0, tall_h - _LEGEND_H, width, tall_h))
+
+
+def _extend_map_down(canvas: Image.Image, below: Image.Image, taken: np.ndarray) -> None:
+    """Show `below` through the bottom strip, keeping clear of its text and color scale.
+
+    `taken` marks pixels, from the top of the screen, already used by a text block.
+    """
+    top = canvas.height - _LEGEND_H
+    strip = canvas.crop((0, top, canvas.width, canvas.height))
+    ink = Image.fromarray((np.array(strip) != 255).any(axis=2).astype(np.uint8) * 255)
+    keep_out = np.array(ink.filter(ImageFilter.MaxFilter(7))) > 0  # a white halo
+    scale_x = canvas.width - len(_SCALE_LABELS) * _SCALE_CELL_W - 6
+    keep_out[:, scale_x - 4:] = True  # the color scale stays on solid white
+    rows = taken.shape[0] - top
+    if rows > 0:
+        keep_out[:rows] |= taken[top:]
+    pixels = np.array(strip)
+    pixels[~keep_out] = np.array(below)[~keep_out]
+    canvas.paste(Image.fromarray(pixels, "RGB"), (0, top))
+
+
 def _render_national_radar(config: dict, headers: dict, output_path: str) -> bool:
     """Render the full-country radar to `output_path`. False if radar is unavailable."""
     width = config.get("width", 800)
@@ -4167,6 +4218,8 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     featured = _draw_state_fact(canvas, wet, config, time.time(), taken=taken)
     _draw_state_temps(canvas, wet, config, headers, featured=featured,
                       taken=taken)  # last, to avoid everything else
+    _extend_map_down(canvas, _map_below_strip((width, height), frame, fronts, config, headers),
+                     taken_below[:, :] & (np.arange(width) < _NATIONAL_CARD_W + 10))
     canvas.save(output_path, format="bmp")
     logger.info("Saved national radar to %s", output_path)
     return True
