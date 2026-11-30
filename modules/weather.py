@@ -3058,6 +3058,7 @@ def _draw_seven_color_legend(
     alert: Optional[Dict[str, Any]] = None,
     divider: bool = True,
     front_kinds: Optional[List[str]] = None,
+    text_drop: int = 0,
 ) -> None:
     """Draw the bottom strip: info text on the left, compact color scale on the right.
 
@@ -3181,7 +3182,8 @@ def _draw_seven_color_legend(
     items, font = choice
     x = left
     for text, color in items:
-        _text(x, y0 + _LEGEND_H // 2, text, font, style["text"] if style else color, "lm", strip_bg)
+        _text(x, y0 + _LEGEND_H // 2 + text_drop, text, font,
+              style["text"] if style else color, "lm", strip_bg)
         x += draw.textlength(text, font=font) + min_gap
 
 
@@ -4011,13 +4013,15 @@ def _draw_national_arrows(base: Image.Image, echoes: Image.Image, frame: dict, p
 
 # The card sits in the map's bottom-left corner, which is Pacific and Mexico.
 _NATIONAL_CARD_W, _NATIONAL_CARD_H = 280, 125
+# The block reaches this far into the bottom strip, whose text sits lower to make room.
+_NATIONAL_DIP, _NATIONAL_STRIP_TEXT_DROP = 13, 5
 
 
 def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]],
                         config: dict, map_bottom: int) -> None:
     """Home temperature and garage status, large enough to read on the US view."""
     white, black = (255, 255, 255), (0, 0, 0)
-    top = map_bottom - _NATIONAL_CARD_H - 3
+    top = map_bottom - _NATIONAL_CARD_H - 3 + _NATIONAL_DIP
     box = (3, top, 3 + _NATIONAL_CARD_W, top + _NATIONAL_CARD_H)
     garages = config.get("parking_inset", True)
     if not conditions and not garages:
@@ -4114,19 +4118,26 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     lat, lon = loc.get("latitude"), loc.get("longitude")
     conditions = (fetch_current_conditions(lat, lon, headers)
                   if lat is not None and lon is not None else None)
+    # The bottom strip goes on first: the home block reaches a little way into it.
+    # The card already shows the first two items (temperature, high and low).
+    _draw_seven_color_legend(canvas, frame.get("time"), "US", config, divider=False,
+                             text_drop=_NATIONAL_STRIP_TEXT_DROP,
+                             front_kinds=[k for k in FRONT_STYLES if any(f[0] == k for f in fronts)],
+                             info_lines=info + _weather_info_items(config, headers)[2:])
     # Text never hides radar: each block moves to a clear spot, or is left off.
-    taken = np.zeros(wet.shape, dtype=bool)
+    reach = radar_h + _NATIONAL_DIP - 3
+    wet_below = np.zeros((reach, width), dtype=bool)
+    wet_below[:radar_h] = wet
+    taken_below = np.zeros((reach, width), dtype=bool)
+    taken_below[radar_h:, _NATIONAL_CARD_W + 10:] = True  # the strip's keys
     card = _overlay_layer(canvas.size)
     _draw_national_card(card, conditions, config, radar_h)
-    if not _place_overlay(canvas, card, wet, taken):
+    if not _place_overlay(canvas, card, wet_below, taken_below):
         logger.info("National radar: no clear spot for the home conditions")
+    taken = taken_below[:radar_h].copy()
     featured = _draw_state_fact(canvas, wet, config, time.time(), taken=taken)
     _draw_state_temps(canvas, wet, config, headers, featured=featured,
                       taken=taken)  # last, to avoid everything else
-    # The card already shows the first two items (temperature, high and low).
-    _draw_seven_color_legend(canvas, frame.get("time"), "US", config, divider=False,
-                             front_kinds=[k for k in FRONT_STYLES if any(f[0] == k for f in fronts)],
-                             info_lines=info + _weather_info_items(config, headers)[2:])
     canvas.save(output_path, format="bmp")
     logger.info("Saved national radar to %s", output_path)
     return True
