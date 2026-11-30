@@ -2451,3 +2451,32 @@ def test_text_blocks_never_sit_on_the_us():
     assert not weather._place_overlay(canvas, layer, np.zeros((444, 800), dtype=bool),
                                       np.zeros((444, 800), dtype=bool),
                                       protected=np.ones((444, 800), dtype=bool))
+
+
+class TestMapBehindBottomStrip:
+    def test_lines_up_with_the_main_map(self):
+        from PIL import Image
+        from modules import weather
+        size = (800, 444)
+        main = weather._national_pixels([[-100.0, 20.0]], size)[0]
+        tall = weather._national_pixels([[-100.0, 20.0]], (800, 444 + 2 * weather._LEGEND_H))[0]
+        # Row 444 of the screen is the first row of the strip cut from the taller map.
+        assert tall[1] - (444 + weather._LEGEND_H) == pytest.approx(main[1] - 444)
+        assert tall[0] == pytest.approx(main[0])
+
+    def test_text_and_color_scale_stay_on_white(self):
+        import numpy as np
+        from PIL import Image
+        from modules import weather
+        top = 480 - weather._LEGEND_H
+        canvas = Image.new("RGB", (800, 480), (255, 255, 255))
+        canvas.putpixel((100, top + 20), (0, 0, 0))  # stands in for text
+        below = Image.new("RGB", (800, weather._LEGEND_H), (0, 0, 255))
+        taken = np.zeros((453, 800), dtype=bool)
+        taken[444:453, 20:40] = True
+        weather._extend_map_down(canvas, below, taken)
+        assert canvas.getpixel((300, top + 20)) == (0, 0, 255)      # map shows through
+        assert canvas.getpixel((102, top + 20)) == (255, 255, 255)  # halo around text
+        assert canvas.getpixel((100, top + 20)) == (0, 0, 0)
+        assert canvas.getpixel((30, top + 4)) == (255, 255, 255)    # under a text block
+        assert canvas.getpixel((700, top + 30)) == (255, 255, 255)  # color scale
