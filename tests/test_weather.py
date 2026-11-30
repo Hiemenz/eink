@@ -2365,3 +2365,13 @@ def test_national_view_shows_all_of_cuba_and_the_northern_border():
     xs, ys = zip(*ring)
     assert img.crop((int(min(xs)), int(min(ys)), int(max(xs)) + 1, int(max(ys)) + 1)).getcolors()[0]
     assert img.getpixel((int(ring[0][0]), int(ring[0][1]))) == (0, 0, 0)
+
+
+def test_national_view_includes_canada_and_the_islands_off_florida():
+    from modules import weather
+    size = (800, 480 - weather._LEGEND_H)
+    rings = weather._neighbor_rings(size)
+    for name in ("canada", "bahamas", "florida_keys"):
+        visible = [r for r in rings[name]
+                   if any(0 <= x < size[0] and 0 <= y < size[1] for x, y in r)]
+        assert visible, name
