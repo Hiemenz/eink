@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import qrcode
-from modules.fronts import FRONT_STYLES, draw_front, draw_key, fetch_fronts, key_width
+from modules.fronts import FRONT_STYLES, draw_front, draw_key, fetch_fronts
 from modules.state_facts import STATE_FACTS
 from modules.special_weather import ALERT_LEVELS, alert_headline, get_local_alert
 from eink_generator import load_config
@@ -3057,7 +3057,6 @@ def _draw_seven_color_legend(
     info_lines: Optional[List] = None,
     alert: Optional[Dict[str, Any]] = None,
     divider: bool = True,
-    front_kinds: Optional[List[str]] = None,
     text_drop: int = 0,
 ) -> None:
     """Draw the bottom strip: info text on the left, compact color scale on the right.
@@ -3141,13 +3140,6 @@ def _draw_seven_color_legend(
         return
 
     left, right, min_gap = x0 + 6, scale_x - 8, 10
-    if front_kinds:  # the fronts key sits between the info text and the color scale
-        draw.fontmode = "1"
-        key_font = _lfont(12)
-        key_x = right - key_width(draw, front_kinds, key_font)
-        draw_key(draw, front_kinds, key_x, y0 + _LEGEND_H // 2, key_font)
-        draw.fontmode = "L"
-        right = key_x - 10
     # One line that stays readable: everything at a comfortable size if it fits;
     # otherwise shorter wording, then dropping the least important (last) items,
     # keeping at least three before the type is allowed to shrink further.
@@ -3677,6 +3669,25 @@ def _draw_national_fronts(base: Image.Image, fronts: list) -> None:
         draw_front(draw, kind, [(x - left, y - top) for x, y in pixels])
 
 
+# The fronts key's usual spot: in the Atlantic, beside New York.
+_FRONT_KEY_AT = (704, 160)
+
+
+def _draw_front_key(canvas: Image.Image, fronts: list, wet: np.ndarray, config: dict,
+                    taken: np.ndarray) -> None:
+    """List the front types on the map. Like other text, it never covers the US or radar."""
+    kinds = [k for k in FRONT_STYLES if any(front[0] == k for front in fronts)]
+    if not kinds:
+        return
+    layer = _overlay_layer(canvas.size)
+    draw = ImageDraw.Draw(layer)
+    draw.fontmode = "1"
+    draw_key(draw, kinds, *_FRONT_KEY_AT, get_font(14, bold=True, config=config))
+    height, width = wet.shape
+    if not _place_overlay(canvas, layer, wet, taken, protected=_us_land((width, height))):
+        logger.info("National radar: no clear spot for the fronts key")
+
+
 # A state is quiet when no more than this share of it has echo on screen.
 _QUIET_STATE_MAX_WET = 0.005
 # The fun-fact card sits in the Atlantic, in the map's lower right.
@@ -4137,7 +4148,6 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     # The card already shows the first two items (temperature, high and low).
     _draw_seven_color_legend(canvas, frame.get("time"), "US", config, divider=False,
                              text_drop=_NATIONAL_STRIP_TEXT_DROP,
-                             front_kinds=[k for k in FRONT_STYLES if any(f[0] == k for f in fronts)],
                              info_lines=info + _weather_info_items(config, headers)[2:])
     # Text never hides radar: each block moves to a clear spot, or is left off.
     reach = radar_h + _NATIONAL_DIP - 3
@@ -4152,6 +4162,7 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     if not _place_overlay(canvas, card, wet_below, taken_below, protected=land_below):
         logger.info("National radar: no clear spot for the home conditions")
     taken = taken_below[:radar_h].copy()
+    _draw_front_key(canvas, fronts, wet, config, taken)
     featured = _draw_state_fact(canvas, wet, config, time.time(), taken=taken)
     _draw_state_temps(canvas, wet, config, headers, featured=featured,
                       taken=taken)  # last, to avoid everything else
