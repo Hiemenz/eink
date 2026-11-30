@@ -2333,3 +2333,20 @@ $$</pre>"""
         assert {(0, 0, 255), (255, 0, 0)} <= colors
         assert img.crop((0, 0, 800, 480 - weather._LEGEND_H)).getcolors() == [
             (800 * (480 - weather._LEGEND_H), (255, 255, 255))]
+
+
+def test_featured_state_is_filled_without_covering_what_is_on_it():
+    import numpy as np
+    from PIL import Image
+    from modules import weather
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    wet = np.zeros((444, 800), dtype=bool)
+    postal, spot = weather._draw_state_fact(img, wet, {}, 0)
+    assert spot and img.getpixel(spot) == (0, 0, 0)
+    # Ink already on the state survives the fill.
+    marked = Image.new("RGB", (800, 480), (255, 255, 255))
+    rings = weather._national_state_rings((800, 444))["KS"]
+    cx, cy = (int(sum(v) / len(v)) for v in zip(*rings[0]))
+    marked.putpixel((cx, cy), (0, 0, 255))
+    weather._fill_state(marked, rings, 444)
+    assert marked.getpixel((cx, cy)) == (0, 0, 255) and marked.getpixel((cx + 3, cy)) == (0, 0, 0)
