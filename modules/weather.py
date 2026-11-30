@@ -924,7 +924,7 @@ def _get_parking_garages(config) -> List[Dict[str, Any]]:
 
 
 def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=None, alert=False,
-                       reserve_below=110) -> int:
+                       reserve_below=110, rounded=False) -> int:
     """Right-panel parking row: one fullness bar per downtown Franklin garage.
 
     Two side-by-side cells: a small name and a large count of open spots over a
@@ -987,8 +987,8 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
 
     by = start_y + label_h
     for x0, x1, pct in bars:
-        draw.rectangle([(x0, by), (x1, by + bar_h)], fill=WHITE,
-                       outline=WHITE if alert else BLACK, width=2)
+        draw.rounded_rectangle([(x0, by), (x1, by + bar_h)], radius=9 if rounded else 0,
+                               fill=WHITE, outline=WHITE if alert else BLACK, width=2)
         if gauge_boxes is not None:
             gauge_boxes.append((x0, by, x1 + 1, by + bar_h + 1))
         inset = 4 if alert else 2
@@ -3045,6 +3045,7 @@ def _draw_seven_color_legend(
     show_station_time: bool = True,
     info_lines: Optional[List] = None,
     alert: Optional[Dict[str, Any]] = None,
+    divider: bool = True,
 ) -> None:
     """Draw the bottom strip: info text on the left, compact color scale on the right.
 
@@ -3068,7 +3069,8 @@ def _draw_seven_color_legend(
     style = ALERT_LEVELS[alert["level"]] if alert else None
     strip_bg = style["color"] if style else (255, 255, 255)
     draw.rectangle([(x0, y0), (x1 - 1, H - 1)], fill=strip_bg)
-    draw.line([(x0, y0), (x1 - 1, y0)], fill=(0, 0, 0), width=1)
+    if divider:
+        draw.line([(x0, y0), (x1 - 1, y0)], fill=(0, 0, 0), width=1)
 
     def _lfont(size):
         for path in [
@@ -3766,7 +3768,7 @@ def _draw_national_arrows(base: Image.Image, echoes: Image.Image, frame: dict, p
 
 
 # The card sits in the map's bottom-left corner, which is Pacific and Mexico.
-_NATIONAL_CARD_W, _NATIONAL_CARD_H = 280, 125
+_NATIONAL_CARD_W, _NATIONAL_CARD_H = 280, 112
 
 
 def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]],
@@ -3779,27 +3781,23 @@ def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]
     if not conditions and not garages:
         return
     draw = ImageDraw.Draw(canvas)
-    draw.rectangle(box, fill=white, outline=black, width=2)
+    draw.rectangle(box, fill=white)  # no border; the white keeps echo out from behind the text
     if conditions:
         temp = f"{conditions['temp']}°"
-        temp_font = get_font(74, bold=True, config=config)
+        temp_font = get_font(58, bold=True, config=config)
         ink = draw.textbbox((0, 0), temp, font=temp_font)
-        draw.text((box[0] + 8 - ink[0], top + 10 - ink[1]), temp, fill=black, font=temp_font)
-        text_x = box[0] + 8 + ink[2] - ink[0] + 10
-        lines = (conditions["weather_desc"],
-                 f"H {conditions['high_today']}° L {conditions['low_today']}°",
-                 f"Feels {conditions['feels_like']}°")
-        for i, line in enumerate(lines):
-            for size in range(20, 11, -1):  # each line as large as fits beside the temperature
-                font = get_font(size, bold=True, config=config)
-                if draw.textlength(line, font=font) <= box[2] - 4 - text_x:
-                    break
-            while line and draw.textlength(line, font=font) > box[2] - 4 - text_x:
+        draw.text((box[0] + 9 - ink[0], top + 9 - ink[1]), temp, fill=black, font=temp_font)
+        text_x = box[0] + 9 + ink[2] - ink[0] + 12
+        small = get_font(15, bold=True, config=config)
+        for i, line in enumerate((conditions["weather_desc"],
+                                  f"H {conditions['high_today']}°  L {conditions['low_today']}°")):
+            while line and draw.textlength(line, font=small) > box[2] - 6 - text_x:
                 line = line[:-1]
-            draw.text((text_x, top + 9 + i * 23), line, fill=black, font=font)
-        _snap_region_2color(canvas, (box[0] + 2, top + 2, box[2] - 1, top + 76), white, black)
+            draw.text((text_x, top + 13 + i * 21), line, fill=black, font=small)
+        _snap_region_2color(canvas, (box[0] + 2, top + 2, box[2] - 1, top + 62), white, black)
     if garages:
-        _draw_parking_bars(canvas, config, box[0], _NATIONAL_CARD_W, top + 77, reserve_below=0)
+        _draw_parking_bars(canvas, config, box[0], _NATIONAL_CARD_W, top + 64, reserve_below=0,
+                           rounded=True)
 
 
 def _render_national_radar(config: dict, headers: dict, output_path: str) -> bool:
@@ -3854,7 +3852,7 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     _draw_national_card(canvas, conditions, config, radar_h)
     _draw_state_fact(canvas, wet, config, time.time())
     # The card already shows the first two items (temperature, high and low).
-    _draw_seven_color_legend(canvas, frame.get("time"), "US", config,
+    _draw_seven_color_legend(canvas, frame.get("time"), "US", config, divider=False,
                              info_lines=info + _weather_info_items(config, headers)[2:])
     canvas.save(output_path, format="bmp")
     logger.info("Saved national radar to %s", output_path)
