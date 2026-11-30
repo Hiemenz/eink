@@ -2350,3 +2350,18 @@ def test_featured_state_is_filled_without_covering_what_is_on_it():
     marked.putpixel((cx, cy), (0, 0, 255))
     weather._fill_state(marked, rings, 444)
     assert marked.getpixel((cx, cy)) == (0, 0, 255) and marked.getpixel((cx + 3, cy)) == (0, 0, 0)
+
+
+def test_national_view_shows_all_of_cuba_and_the_northern_border():
+    from PIL import Image
+    from modules import weather
+    height = 480 - weather._LEGEND_H
+    ring = weather._cuba_ring((800, height))
+    assert all(0 <= x < 800 and 0 <= y < height - 3 for x, y in ring)
+    states = weather._national_state_rings((800, height))
+    assert min(y for rings in states.values() for r in rings for _, y in r) >= 10
+    img = Image.new("RGB", (800, height), (255, 255, 255))
+    weather._draw_state_outlines(img)
+    xs, ys = zip(*ring)
+    assert img.crop((int(min(xs)), int(min(ys)), int(max(xs)) + 1, int(max(ys)) + 1)).getcolors()[0]
+    assert img.getpixel((int(ring[0][0]), int(ring[0][1]))) == (0, 0, 0)

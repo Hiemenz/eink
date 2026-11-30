@@ -3589,8 +3589,11 @@ def _resolve_radar_mode(config: dict, headers: dict) -> str:
     return mode
 
 
-# Full-country view: the lower 48 fills the full-screen radar canvas at this zoom.
-_NATIONAL_LAT, _NATIONAL_LON, _NATIONAL_ZOOM = 38.3, -96.0, 3
+# Full-country view: the lower 48 fills the full-screen radar canvas at this zoom,
+# centered far enough south to take in all of Cuba.
+_NATIONAL_LAT, _NATIONAL_LON, _NATIONAL_ZOOM = 36.2, -96.0, 3
+_CUBA_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "data", "cuba_outline.json")
 
 # d3 geoAlbersUsa constants that data/us_states_albers.json was projected with
 # (lower 48 only; Alaska and Hawaii are separate insets).
@@ -3626,12 +3629,22 @@ def _national_state_rings(size: Tuple[int, int]) -> Dict[str, list]:
     return shapes
 
 
+def _cuba_ring(size: Tuple[int, int]) -> list:
+    """Cuba's main island as a pixel ring on a national-view canvas."""
+    with open(_CUBA_FILE) as f:
+        outline = json.load(f)["outline_lon_lat"]
+    scale = (2 ** _NATIONAL_ZOOM) * _RV_TILE_SIZE
+    cx, cy = _merc_xy(_NATIONAL_LAT, _NATIONAL_LON, scale)
+    pixels = [_merc_xy(lat, lon, scale) for lon, lat in outline]
+    return [(x - cx + size[0] / 2.0, y - cy + size[1] / 2.0) for x, y in pixels]
+
+
 def _draw_state_outlines(img: Image.Image) -> None:
-    """Draw lower-48 state borders onto a national-view canvas (Web Mercator)."""
+    """Draw lower-48 state borders and Cuba onto a national-view canvas (Web Mercator)."""
     draw = ImageDraw.Draw(img)
-    for rings in _national_state_rings(img.size).values():
-        for pts in rings:
-            draw.line(pts + [pts[0]], fill=(0, 0, 0), width=1)
+    rings = [ring for state in _national_state_rings(img.size).values() for ring in state]
+    for pts in rings + [_cuba_ring(img.size)]:
+        draw.line(pts + [pts[0]], fill=(0, 0, 0), width=1)
 
 
 def _draw_national_fronts(base: Image.Image, fronts: list) -> None:
@@ -3935,7 +3948,7 @@ def _draw_national_card(canvas: Image.Image, conditions: Optional[Dict[str, Any]
         label_at = (box[0] + 8, top + 1)  # high enough that a comma's tail clears the temperature
         place = (config.get("forecast_location") or {}).get("name") or "Home"
         bb = draw.textbbox(label_at, place, font=label_font, anchor="ls")
-        clear((box[0], bb[1] - 3, bb[2] + 4, bb[3]))
+        clear((box[0], bb[1] - 3, bb[2] + 4, max(bb[3], top + 6)))  # no gap above the temperature
         draw.text(label_at, place, fill=black, font=label_font, anchor="ls")
         temp = f"{conditions['temp']}°"
         temp_font = get_font(74, bold=True, config=config)
