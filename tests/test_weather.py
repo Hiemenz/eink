@@ -2107,3 +2107,32 @@ def test_national_card_is_skipped_with_nothing_to_show():
     img = Image.new("RGB", (800, 480), (255, 255, 255))
     _draw_national_card(img, None, {"parking_inset": False}, 444)
     assert img.getcolors() == [(800 * 480, (255, 255, 255))]
+
+
+def test_plain_qr_is_bigger_black_on_white_with_whole_pixel_modules():
+    from modules.weather import _PLAIN_QR_SIDE, _crisp_qr
+    url = "https://radar.weather.gov/ridge/standard/KOHX_loop.gif"
+    plain = _crisp_qr(url, _PLAIN_QR_SIDE, plain=True)
+    assert 90 <= plain.width <= _PLAIN_QR_SIDE and plain.width % 3 == 0
+    # No margin: the finder pattern's black corner is at the very edge, white inside it.
+    assert plain.getpixel((0, 0)) == (0, 0, 0)
+    assert plain.getpixel((4, 4)) == (255, 255, 255)
+    assert _crisp_qr(url, 74).getpixel((0, 0)) == (0, 0, 0)  # alert style keeps its black field
+    assert _crisp_qr(url, 74).getpixel((4, 4)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize("qr_plain", [True, False])
+def test_panel_leaves_room_for_the_parking_row_with_either_qr(qr_plain):
+    from PIL import Image
+    from modules import weather
+    conditions = {
+        "temp": 101, "feels_like": 110, "weather_desc": "Overcast", "humidity": 84,
+        "pressure": 29.22, "visibility": 34.0, "uv_index": 0.0, "wind_dir": "NW",
+        "wind_speed": 16, "wind_gust": 33, "rain_today": 0.57, "rain_7day": 1.72,
+        "sunrise": "6:37 AM", "sunset": "4:33 PM", "moon_name": "Waning Gibbous",
+        "moon_illum": 69, "high_today": 104, "low_today": 78, "hourly_forecast": [],
+    }
+    end = weather.draw_conditions_panel(
+        Image.new("RGB", (800, 480), (255, 255, 255)), conditions, {}, 520, 280, header_h=21,
+        qr_url="https://radar.weather.gov/ridge/standard/KOHX_loop.gif", qr_plain=qr_plain)
+    assert end <= 480 - 110  # _draw_parking_bars skips the row below this

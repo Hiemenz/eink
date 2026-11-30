@@ -393,18 +393,26 @@ def _draw_panel_moon(draw, cx, cy, r, fraction, shadow=(0, 0, 0), rim=(0, 0, 0))
     draw.ellipse(bb, outline=rim)
 
 
-def _crisp_qr(url: str, max_side: int) -> Image.Image:
-    """A white-on-black QR code no larger than max_side (unless 1px modules exceed it).
+# The normal view's QR code: room for 3 px modules on a station radar link.
+_PLAIN_QR_SIDE = 99
+
+
+def _crisp_qr(url: str, max_side: int, plain: bool = False) -> Image.Image:
+    """A QR code no larger than max_side (unless 1px modules exceed it).
+
+    White on black, or with `plain`, black on white with no margin of its own, for
+    a white panel that already surrounds it with white.
 
     Every module is the same whole number of pixels: resampling to an arbitrary
     size gives uneven, grey-edged modules that are hard to scan off e-ink.
     """
     code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L,
-                         box_size=1, border=2)
+                         box_size=1, border=0 if plain else 2)
     code.add_data(url)
     code.make(fit=True)
     code.box_size = max(1, max_side // (code.modules_count + 2 * code.border))
-    return code.make_image(fill_color="white", back_color="black").convert("RGB")
+    ink, field = ("black", "white") if plain else ("white", "black")
+    return code.make_image(fill_color=ink, back_color=field).convert("RGB")
 
 
 def _tint_qr(canvas: Image.Image, box: Tuple[int, int, int, int], color) -> None:
@@ -419,7 +427,7 @@ def _tint_qr(canvas: Image.Image, box: Tuple[int, int, int, int], color) -> None
 
 
 def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h=30, qr_url=None, qr_box_out=None,
-                          moon_out=None):
+                          moon_out=None, qr_plain=False):
     """
     Draw the current-conditions data panel on an existing PIL Image.
     panel_x:  left edge of the panel in canvas pixels
@@ -492,7 +500,8 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
                 break
         t_h = draw.textbbox((0, 0), temp_str, font=f_temp)[3]
         f_h = draw.textbbox((0, 0), feels_desc, font=f_feels)[3]
-        qr_size = config.get('panel_qr_size', 0) or (t_h + 4 + f_h)  # fixed override or auto from row heights
+        # fixed override, else the plain code's size or the two rows' height
+        qr_size = config.get('panel_qr_size', 0) or (_PLAIN_QR_SIDE if qr_plain else t_h + 4 + f_h)
         top_text_w = text_w - qr_size - 4
 
         # Pass 2: refit both rows into the narrower width
@@ -522,14 +531,16 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     y += temp_h + 4
 
     # Paste QR filling temperature + feels-like height
+    qr_bottom = 0
     if qr_url:
         try:
-            qr_img = _crisp_qr(qr_url, qr_size)
+            qr_img = _crisp_qr(qr_url, qr_size, plain=qr_plain)
             side = qr_img.width
             qr_x = right_x - side - config.get('panel_qr_x_offset', 0)
             # Centered on the temperature + feels-like block it sits beside
             qr_y = header_h + 6 + max(0, qr_size - side) // 2 + config.get('panel_qr_y_offset', 0)
             canvas.paste(qr_img, (qr_x, qr_y))
+            qr_bottom = qr_y + side if qr_plain else 0
             if qr_box_out is not None:
                 qr_box_out.append((qr_x, qr_y, qr_x + side, qr_y + side))
         except Exception as e:
@@ -538,6 +549,7 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     # Feels like / description
     draw.text((text_x, y), feels_desc, fill=BLACK, font=f_feels)
     y += draw.textbbox((0, 0), feels_desc, font=f_feels)[3] + 4
+    y = max(y, qr_bottom + 4)  # a plain code needs white below it too
 
     # Stale data notice — a solid black bar with white text so an old reading
     # can't be mistaken for a live one (black survives the panel's B/W snap).
@@ -557,7 +569,9 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     # Two-column data rows — pressure row gets a drawn trend arrow
     label_font = _font(17)
     value_font = _font(20)
-    row_h = 24
+    # The bigger plain code pushes the panel down; tighter rows win the space back,
+    # or the parking row below no longer fits.
+    row_h = 22 if qr_bottom else 24
     def _trend_dir(arrow):
         return "up" if arrow == "↑" else ("down" if arrow == "↓" else ("steady" if arrow == "→" else ""))
 
@@ -3972,7 +3986,7 @@ def generate_weather_image(config, alert=None):
         qr_boxes: list = []
         moon_boxes: list = []
         hourly_start_y = draw_conditions_panel(final_img, conditions, config, radar_w, panel_w, header_h=header_h, qr_url=panel_qr, qr_box_out=qr_boxes,
-                                                 moon_out=moon_boxes)
+                                                 moon_out=moon_boxes, qr_plain=not alert)
         keep_boxes.extend(qr_boxes)
 
         # Snap only the content area (below header) to pure B/W before drawing header text
