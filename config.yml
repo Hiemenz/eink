@@ -60,8 +60,8 @@ national_radar_when_quiet: true      # quiet (at or under that, no alert): once 
 panel_width: 280          # width of conditions panel (panel mode only)
 panel_legend: true        # show 7-color dBZ legend strip under the radar in panel mode
 panel_header: "Franklin, TN"   # text shown in the panel header bar
-url_qr_loop: False
-panel_qr_radar: false   # show radar link QR in panel when no alerts active
+url_qr_loop: true
+panel_qr_radar: true    # show radar link QR in panel when no alerts active
 panel_qr_size: 0         # 0 = auto-calculate from temp row height; >0 = fixed pixels
 panel_qr_x_offset: 0   # shift QR left from right edge of panel (extra pixels)
 panel_qr_y_offset: 0   # shift QR down from top of content area (extra pixels)

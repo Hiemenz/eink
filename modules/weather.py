@@ -3817,7 +3817,12 @@ def generate_weather_image(config, alert=None):
         # The full-screen layout is built from RainViewer tiles (pre-sized to the
         # canvas, never stretched); the NWS GIF can't fill it without distortion.
         radar_source = "rainviewer"
-    radar_url_qr = None
+    # The normal view's QR code (see panel_qr_radar): the station's radar, whichever
+    # source the map itself is drawn from.
+    if config.get("url_qr_loop", True):
+        radar_url_qr = f"https://radar.weather.gov/ridge/standard/{station}_loop.gif"
+    else:
+        radar_url_qr = f"https://radar.weather.gov/station/{station.lower()}/standard"
     rv_frame_ts = None  # Unix timestamp of the radar frame (RainViewer only)
 
     # In panel mode with RainViewer, carve out room at the bottom of the radar side
@@ -3876,10 +3881,6 @@ def generate_weather_image(config, alert=None):
                 pass
     if radar_source == "ridge":
         radar_url = f"https://radar.weather.gov/ridge/standard/{station}_0.gif"
-        if config.get("url_qr_loop", True):
-            radar_url_qr = f"https://radar.weather.gov/ridge/standard/{station}_loop.gif"
-        else:
-            radar_url_qr = f'https://radar.weather.gov/station/{station.lower()}/standard'
 
         response = _fetch_radar_image(radar_url, headers)
         if response is None:
