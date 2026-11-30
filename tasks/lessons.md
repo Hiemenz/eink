@@ -41,3 +41,8 @@
 - The panel's red and green inks are very dark, so black touching them is hard to see (the PNG preview
   shows them bright). On those fields, separate black from the background with a thick white frame, and
   preview with darkened colors.
+
+## "Warning" may mean any alert
+- "White grid when there is a warning only" was built for the Warning level alone; the user wanted every
+  alert level (warning, watch, advisory), with only normal screens different. Confirm which is meant
+  before changing just one level.
