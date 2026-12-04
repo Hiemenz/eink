@@ -2480,3 +2480,23 @@ class TestMapBehindBottomStrip:
         assert canvas.getpixel((100, top + 20)) == (0, 0, 0)
         assert canvas.getpixel((30, top + 4)) == (255, 255, 255)    # under a text block
         assert canvas.getpixel((700, top + 30)) == (255, 255, 255)  # color scale
+
+
+def test_alert_qr_is_the_same_size_as_the_normal_one():
+    from PIL import Image
+    from modules import weather
+    conditions = {
+        "temp": 101, "feels_like": 110, "weather_desc": "Overcast", "humidity": 84,
+        "pressure": 29.22, "visibility": 34.0, "uv_index": 0.0, "wind_dir": "NW",
+        "wind_speed": 16, "wind_gust": 33, "rain_today": 0.57, "rain_7day": 1.72,
+        "sunrise": "6:37 AM", "sunset": "4:33 PM", "moon_name": "Waning Gibbous",
+        "moon_illum": 69, "high_today": 104, "low_today": 78, "hourly_forecast": [],
+    }
+    boxes = {}
+    for plain, url in [(True, "https://radar.weather.gov/ridge/standard/KOHX_loop.gif"),
+                       (False, "https://forecast.weather.gov/MapClick.php?lat=35.9251&lon=-86.8689")]:
+        boxes[plain] = []
+        weather.draw_conditions_panel(Image.new("RGB", (800, 480), (255, 255, 255)), conditions, {},
+                                      520, 280, header_h=21, qr_url=url, qr_box_out=boxes[plain],
+                                      qr_plain=plain)
+    assert boxes[True] == boxes[False]

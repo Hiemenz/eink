@@ -395,21 +395,22 @@ def _draw_panel_moon(draw, cx, cy, r, fraction, shadow=(0, 0, 0), rim=(0, 0, 0))
     draw.ellipse(bb, outline=rim)
 
 
-# The normal view's QR code: room for 3 px modules on a station radar link.
+# The panel's QR code, normal or alert: room for 3 px modules on a station radar link.
 _PLAIN_QR_SIDE = 99
 
 
-def _crisp_qr(url: str, max_side: int, plain: bool = False) -> Image.Image:
+def _crisp_qr(url: str, max_side: int, plain: bool = False, margin: bool = None) -> Image.Image:
     """A QR code no larger than max_side (unless 1px modules exceed it).
 
-    White on black, or with `plain`, black on white with no margin of its own, for
-    a white panel that already surrounds it with white.
+    White on black, or with `plain`, black on white. `margin` (default: not plain)
+    gives it a 2-module quiet zone of its own; leave it off where the code sits on
+    a field of its own background color (the white panel, or the alert-colored one).
 
     Every module is the same whole number of pixels: resampling to an arbitrary
     size gives uneven, grey-edged modules that are hard to scan off e-ink.
     """
     code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L,
-                         box_size=1, border=0 if plain else 2)
+                         box_size=1, border=2 if (not plain if margin is None else margin) else 0)
     code.add_data(url)
     code.make(fit=True)
     code.box_size = max(1, max_side // (code.modules_count + 2 * code.border))
@@ -502,8 +503,8 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
                 break
         t_h = draw.textbbox((0, 0), temp_str, font=f_temp)[3]
         f_h = draw.textbbox((0, 0), feels_desc, font=f_feels)[3]
-        # fixed override, else the plain code's size or the two rows' height
-        qr_size = config.get('panel_qr_size', 0) or (_PLAIN_QR_SIDE if qr_plain else t_h + 4 + f_h)
+        # fixed override, else the same size on normal and alert screens
+        qr_size = config.get('panel_qr_size', 0) or _PLAIN_QR_SIDE
         top_text_w = text_w - qr_size - 4
 
         # Pass 2: refit both rows into the narrower width
@@ -536,13 +537,14 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     qr_bottom = 0
     if qr_url:
         try:
-            qr_img = _crisp_qr(qr_url, qr_size, plain=qr_plain)
+            # No margin: the panel around it, white or alert-colored, is the quiet zone.
+            qr_img = _crisp_qr(qr_url, qr_size, plain=qr_plain, margin=False)
             side = qr_img.width
             qr_x = right_x - side - config.get('panel_qr_x_offset', 0)
             # Centered on the temperature + feels-like block it sits beside
             qr_y = header_h + 6 + max(0, qr_size - side) // 2 + config.get('panel_qr_y_offset', 0)
             canvas.paste(qr_img, (qr_x, qr_y))
-            qr_bottom = qr_y + side if qr_plain else 0
+            qr_bottom = qr_y + side
             if qr_box_out is not None:
                 qr_box_out.append((qr_x, qr_y, qr_x + side, qr_y + side))
         except Exception as e:
@@ -551,7 +553,7 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     # Feels like / description
     draw.text((text_x, y), feels_desc, fill=BLACK, font=f_feels)
     y += draw.textbbox((0, 0), feels_desc, font=f_feels)[3] + 4
-    y = max(y, qr_bottom + 4)  # a plain code needs white below it too
+    y = max(y, qr_bottom + 4)  # the code needs a clear field below it too
 
     # Stale data notice — a solid black bar with white text so an old reading
     # can't be mistaken for a live one (black survives the panel's B/W snap).
@@ -571,7 +573,7 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     # Two-column data rows — pressure row gets a drawn trend arrow
     label_font = _font(17)
     value_font = _font(20)
-    # The bigger plain code pushes the panel down; tighter rows win the space back,
+    # The bigger code pushes the panel down; tighter rows win the space back,
     # or the parking row below no longer fits.
     row_h = 22 if qr_bottom else 24
     def _trend_dir(arrow):
