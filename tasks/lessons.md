@@ -52,6 +52,8 @@
   Track only echo that gets ink, or arrows land on blank map.
 - Send every display preview through `tools/eink_preview.py`, radar maps included.
 
-## The panel's orange reads as yellow
-- The user called the orange Watch screen "yellow". When a color word doesn't match any element, check whether it is
-  how a palette ink looks on the real panel before hunting for another element.
+## Black text on the orange alert field was rejected
+- I made the Watch screen's text and QR code black because the user said the orange looked "yellow". They
+  tried it and found it too hard to see, and had it reverted (white text on every alert level again).
+  The panel's orange is a mid-tone: the PNG preview made black look fine. Don't change contrast on a
+  field from a color word alone; show the change first, or ask which element is hard to read.
