@@ -442,7 +442,8 @@ def _river_for_panel(config: dict) -> Optional[dict]:
         return None
 
 
-_RIVER_GAUGE_H = 29  # marker, scale bar, then the normal-range bracket and its label
+_RIVER_BAR_H = 18      # the scale bar is as thick as the parking bars
+_RIVER_GAUGE_H = 6 + _RIVER_BAR_H + 15  # pointer, scale bar, then the normal-range bracket and label
 _RIVER_KNEE = 0.72   # share of the scale's width given to its stretched low end
 
 
@@ -499,33 +500,33 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
     def at(ft):
         return inner0 + round(inner_w * position(ft))
 
-    draw.rectangle([(x0 - 1, y0 + 2), (x1 + 1, y1)], fill=WHITE)
-    by0, by1 = y0 + 6, y0 + 15
-    draw.rectangle([(x0, by0), (x1, by1)], fill=WHITE, outline=BLACK)
+    draw.rectangle([(x0 - 1, y0), (x1 + 1, y1)], fill=WHITE)
+    by0, by1 = y0 + 6, y0 + 6 + _RIVER_BAR_H
+    draw.rectangle([(x0, by0), (x1, by1)], fill=WHITE, outline=BLACK, width=2)
     if action and flood:
-        draw.rectangle([(at(action), by0 + 1), (at(flood), by1 - 1)], fill=(255, 255, 0))
+        draw.rectangle([(at(action), by0 + 2), (at(flood), by1 - 2)], fill=(255, 255, 0))
     if flood:
-        draw.rectangle([(at(flood), by0 + 1), (x1 - 1, by1 - 1)], fill=(255, 0, 0))
-    draw.rectangle([(inner0, by0 + 2), (max(inner0, at(cur)), by1 - 2)], fill=(0, 0, 255))
+        draw.rectangle([(at(flood), by0 + 2), (x1 - 2, by1 - 2)], fill=(255, 0, 0))
+    draw.rectangle([(inner0 + 1, by0 + 3), (max(inner0 + 1, at(cur)), by1 - 3)], fill=(0, 0, 255))
     if broken:  # a break in the scale: a white gap with a slash on each side
         kx = at(position.knee)
-        draw.rectangle([(kx - 1, by0 + 1), (kx + 1, by1 - 1)], fill=WHITE)
-        draw.line([(kx - 3, by1), (kx - 1, by0)], fill=BLACK)
-        draw.line([(kx + 1, by1), (kx + 3, by0)], fill=BLACK)
+        draw.rectangle([(kx - 2, by0 + 2), (kx + 2, by1 - 2)], fill=WHITE)
+        draw.line([(kx - 4, by1), (kx - 1, by0)], fill=BLACK, width=2)
+        draw.line([(kx + 1, by1), (kx + 4, by0)], fill=BLACK, width=2)
     px = at(cur)  # the pointer
-    draw.polygon([(px - 5, y0), (px + 5, y0), (px, y0 + 5)], fill=BLACK)
+    draw.polygon([(px - 6, y0), (px + 6, y0), (px, y0 + 6)], fill=BLACK)
     if low is not None and high is not None:
         bl, bh = at(low), at(high)
         if bh - bl < 6:
             bl, bh = bl - 3, bh + 3
-        by = by1 + 4
+        by = by1 + 5
         draw.line([(bl, by - 3), (bl, by), (bh, by), (bh, by - 3)], fill=BLACK, width=2)
         font = get_font(11, bold=True, config=config or {})
         label = f"normal {low:.1f}-{high:.1f} ft"
         w = draw.textlength(label, font=font)
         tx = bh + 6 if bh + 6 + w <= x1 else bl - 6 - w
-        draw.text((tx, by1 + 1), label, fill=BLACK, font=font)
-        _snap_region_2color(canvas, (int(max(x0, tx)) - 1, by1 + 1, int(tx + w) + 2, y1 + 1), WHITE, BLACK)
+        draw.text((tx, by1 + 3), label, fill=BLACK, font=font)
+        _snap_region_2color(canvas, (int(max(x0, tx)) - 1, by1 + 3, int(tx + w) + 2, y1 + 1), WHITE, BLACK)
 
 
 def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h=30, qr_url=None, qr_box_out=None,
@@ -688,8 +689,7 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     rows = [
         ("UV Index",   f"{conditions['uv_index']}",                                               ""),
         ("Wind",       f"{conditions['wind_dir']} {conditions['wind_speed']} / G{conditions['wind_gust']} mph", ""),
-        ("Rain Today", f"{conditions['rain_today']}\"",                                           ""),
-        ("Rain 7-Day", f"{conditions['rain_7day']}\"",                                            ""),
+        ("Rain", (f"{conditions['rain_today']}\"", f"{conditions['rain_7day']}\""), ""),
     ]
     if conditions.get("precip_type"):
         rows.append(("Precip Type", conditions["precip_type"], ""))
@@ -720,6 +720,17 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
 
     for label, value, row_trend in rows:
         draw.text((text_x, y + 2), label, fill=BLACK, font=label_font)
+        if isinstance(value, tuple):  # rain: today and the 7-day total share the row
+            small_font = _font(13)
+            x = right_x
+            for tag, amount in reversed(list(zip(("today", "7-day"), value))):
+                x -= draw.textlength(amount, font=value_font)
+                draw.text((x, y), amount, fill=BLACK, font=value_font)
+                x -= draw.textlength(tag, font=small_font) + 4
+                draw.text((x, y + 6), tag, fill=BLACK, font=small_font)
+                x -= 12
+            y += row_h
+            continue
         val_bbox = draw.textbbox((0, 0), value, font=value_font)
         val_w = val_bbox[2] - val_bbox[0]
         if row_trend:
@@ -747,10 +758,10 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
             if (draw.textlength(title, font=title_font) + draw.textlength(flood_txt, font=small) + 10
                     <= text_w):
                 break
-        draw.text((text_x, y - 3), title, fill=BLACK, font=title_font)
-        draw.text((right_x - draw.textlength(flood_txt, font=small), y), flood_txt,
+        draw.text((text_x, y - 1), title, fill=BLACK, font=title_font)
+        draw.text((right_x - draw.textlength(flood_txt, font=small), y + 2), flood_txt,
                   fill=BLACK, font=small)
-        y += 14
+        y += 19
         if gauge_out is not None:
             gauge_out.append((text_x, y, right_x + 1, y + _RIVER_GAUGE_H))
         y += _RIVER_GAUGE_H
@@ -787,7 +798,7 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     moon_cy   = y + two_row_h // 2 - 3
     draw.text((text_x, y), conditions["moon_name"], fill=BLACK, font=moon_font)
     draw.text((text_x, y + row_h), f"{conditions['moon_illum']}% lit", fill=BLACK, font=moon_font)
-    y += two_row_h
+    y += two_row_h + 4
 
     age_val  = _moon_age()
     frac_val = _phase_fraction(age_val)
@@ -812,6 +823,10 @@ def _uv_color(uv: float):
         return (220, 0, 0)    # Red - Very High/Extreme
 
 
+# Shorter words for a forecast description that is too wide for its box, tried in order.
+_DESC_SHORT = [("Mainly ", "Mostly "), ("Mostly ", "Mst "), ("Partly ", "Pt "), ("Light ", "Lt "),
+               ("Heavy ", "Hvy "), ("Moderate ", "Mod "), ("Thunderstorm", "T-storm"),
+               ("Freezing ", "Frzg "), ("Cloudy", "Cldy"), ("Drizzle", "Drzl")]
 _HOURLY_BOX_MAX_H = 70  # px; the boxes' height before the garage and river rows were reshaped
 
 
@@ -887,6 +902,17 @@ def _draw_hourly_uv_boxes(canvas, conditions, config, panel_x, panel_w, start_y)
 
     bf = _font(best_base)
     lh_base = draw.textbbox((0, 0), "Ag", font=bf)[3]
+    # The time (left) and chance of rain (right) share a line: shrink them until the
+    # widest pair clears each other instead of running together.
+    head_sz = best_base
+    while head_sz > 7:
+        hf = _font(head_sz)
+        if all(draw.textlength(sl["time"], font=hf) + (draw.textlength(f"{sl['precip']}%", font=hf)
+                                                       if sl["precip"] else 0) + 6 <= box_w - 4
+               for sl in hourly[:box_count]):
+            break
+        head_sz -= 1
+    head_font = _font(head_sz)
 
     # The temperature is what gets read from a distance, so it is sized on its own:
     # the largest that fits these five values between the time and description rows.
@@ -918,16 +944,20 @@ def _draw_hourly_uv_boxes(canvas, conditions, config, panel_x, panel_w, start_y)
         _center_text(f"{slot['temp']}°", tf, by + temp_y)
 
         # Time top-left
-        draw.text((bx + 3, by + 2), slot["time"], fill=BLACK, font=bf)
+        draw.text((bx + 3, by + 2), slot["time"], fill=BLACK, font=head_font)
 
         # Precip % top-right
         if slot["precip"]:
             prec_str = f"{slot['precip']}%"
-            prec_w = draw.textbbox((0, 0), prec_str, font=bf)[2]
-            draw.text((bx + box_w - 2 - prec_w - 2, by + 2), prec_str, fill=BLACK, font=bf)
+            prec_w = draw.textbbox((0, 0), prec_str, font=head_font)[2]
+            draw.text((bx + box_w - 2 - prec_w - 2, by + 2), prec_str, fill=BLACK, font=head_font)
 
         # Description pinned to bottom (above UV stripe)
         desc = slot["desc"]
+        for word, short in _DESC_SHORT:
+            if draw.textbbox((0, 0), desc, font=bf)[2] <= inner_w:
+                break
+            desc = desc.replace(word, short)
         while desc and draw.textbbox((0, 0), desc, font=bf)[2] > inner_w:
             desc = desc[:-1]
         _center_text(desc, bf, by + box_h - lh_base - UV_STRIPE_H - 3)
