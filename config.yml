@@ -62,6 +62,9 @@ national_radar_arrows: false        # storm arrows on the quiet-time US view
 national_fronts: true               # US view: cold/warm fronts (under the radar) with a key
 national_radar_when_quiet: true      # quiet (at or under that, no alert): once an hour the full US
                                      # radar shows for one run (12 min), then the local view returns
+sitrep_url: https://www.weather.gov/media/ohx/DSSBuilder/SitRep.pdf  # NWS Nashville briefing; its severe-weather
+                                     # outlook map takes the US view's turn while the briefing is fresh
+sitrep_max_age_hours: 36             # ignore a briefing older than this (the PDF is rewritten, never removed)
 panel_width: 280          # width of conditions panel (panel mode only)
 panel_legend: true        # show 7-color dBZ legend strip under the radar in panel mode
 panel_header: "Franklin, TN"   # text shown in the panel header bar
