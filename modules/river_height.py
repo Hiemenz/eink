@@ -270,8 +270,8 @@ def _stage_at_flow(rating: List[Tuple[float, float]], flow: float) -> Optional[f
     return None
 
 
-def _seasonal_median_flow(site: str, today: datetime) -> Optional[float]:
-    """Median daily flow (cfs) within NORMAL_WINDOW_DAYS of today's date, over the record."""
+def _seasonal_flows(site: str, today: datetime) -> Optional[List[float]]:
+    """Daily flows (cfs) within NORMAL_WINDOW_DAYS of today's date, over the whole record."""
     try:
         resp = requests.get(USGS_DV_URL.format(site=site, start=NORMAL_RECORD_START), timeout=30)
         resp.raise_for_status()
@@ -290,14 +290,22 @@ def _seasonal_median_flow(site: str, today: datetime) -> Optional[float]:
         gap = abs(doy - day)
         if q >= 0 and min(gap, 365 - gap) <= NORMAL_WINDOW_DAYS:
             flows.append(q)
-    return statistics.median(flows) if flows else None
+    return sorted(flows) or None
 
 
-def _normal_stage(cfg: dict, cache_dir: str, today: Optional[datetime] = None) -> Optional[float]:
-    """The river's normal stage (ft) for this time of year, or None if it can't be told.
+def _stage_clamped(rating: List[Tuple[float, float]], flow: float) -> Optional[float]:
+    """Like _stage_at_flow, but a flow below the curve reads as its lowest stage."""
+    if rating and flow < rating[0][1]:
+        return rating[0][0]
+    return _stage_at_flow(rating, flow)
 
-    NWS publishes no normal level, so take the long-term median flow for the season
-    (USGS daily values) and read the stage off the NWS rating curve. Cached for a week.
+
+def _normal_levels(cfg: dict, cache_dir: str, today: Optional[datetime] = None) -> Optional[dict]:
+    """The river's normal stages (ft) for this time of year: {low, mid, high}, or None.
+
+    NWS publishes no normal level, so take the long-term flows for the season (USGS
+    daily values), read the middle half (25th to 75th percentile) and the median off
+    the NWS rating curve as stages. Cached for a week.
     """
     site = str(cfg.get("site_number", "")).strip()
     lid = str(cfg.get("nws_lid", "")).strip()
@@ -309,35 +317,61 @@ def _normal_stage(cfg: dict, cache_dir: str, today: Optional[datetime] = None) -
             cached = json.load(f)
     except Exception:
         pass
-    fresh = (cached and cached.get("site") == site
-             and time.time() - cached.get("fetched_at", 0) < NORMAL_TTL)
-    if fresh:
-        return cached.get("stage")
-    stage = None
+    usable = bool(cached and cached.get("site") == site and "low" in cached)
+    if usable and time.time() - cached.get("fetched_at", 0) < NORMAL_TTL:
+        return {k: cached[k] for k in ("low", "mid", "high")}
+    levels = None
     if site and lid:
-        flow = _seasonal_median_flow(site, today)
+        flows = _seasonal_flows(site, today)
         try:
             resp = requests.get(NWS_RATING_URL.format(lid=lid), timeout=15)
             resp.raise_for_status()
             rating = sorted((r["stage"], r["flow"]) for r in resp.json()["data"] if r["flow"] >= 0)
-            stage = _stage_at_flow(rating, flow) if flow is not None else None
+            if flows and len(flows) >= 2:
+                q1, q2, q3 = statistics.quantiles(flows, n=4)
+                stages = [_stage_clamped(rating, q) for q in (q1, q2, q3)]
+                if None not in stages:
+                    levels = dict(zip(("low", "mid", "high"), stages))
         except Exception as e:
             logger.warning("NWS rating curve fetch failed for %s: %s", lid, e)
-    if stage is None:
-        return cached.get("stage") if cached and cached.get("site") == site else None
+    if levels is None:
+        return {k: cached[k] for k in ("low", "mid", "high")} if usable else None
     os.makedirs(cache_dir, exist_ok=True)
     try:
         with open(path, "w") as f:
-            json.dump({"site": site, "stage": stage, "fetched_at": time.time()}, f)
+            json.dump({"site": site, "fetched_at": time.time(), **levels}, f)
     except OSError as e:
         logger.warning("Could not write river normal cache: %s", e)
-    return stage
+    return levels
+
+
+def _normal_stage(cfg: dict, cache_dir: str, today: Optional[datetime] = None) -> Optional[float]:
+    """The river's normal stage (ft) for this time of year: the median, or None."""
+    levels = _normal_levels(cfg, cache_dir, today)
+    return levels["mid"] if levels else None
+
+
+def _recent_history(history: List[dict], hours: float, now: Optional[datetime] = None
+                    ) -> List[Tuple[float, float]]:
+    """(hours ago, ft) for the readings in the last `hours`, oldest first."""
+    now = now or datetime.now(timezone.utc)
+    points = []
+    for h in history:
+        try:
+            ago = (now - datetime.fromisoformat(h["ts"])).total_seconds() / 3600
+        except (KeyError, ValueError, TypeError):
+            continue
+        if -0.1 <= ago <= hours:
+            points.append((max(ago, 0.0), h["ft"]))
+    return sorted(points, reverse=True)
 
 
 def river_summary(cfg: dict) -> Optional[dict]:
-    """Where the river stands: {current, normal, flood, label, color}, or None.
+    """Where the river stands, or None.
 
-    `normal` and `flood` are feet, or None when unknown.
+    {current, normal, normal_low, normal_high, flood, action, major, label, color,
+     history}: stages in feet (None when unknown), and history = (hours ago, ft)
+    for the last five hours.
     """
     cache_dir = cfg.get("cache_dir", "data/")
     data = _get_river_data(cfg, cache_dir)
@@ -345,14 +379,18 @@ def river_summary(cfg: dict) -> Optional[dict]:
         return None
     thresholds = _resolve_thresholds(cfg)
     color, label = _stage_color_and_label(data["current_ft"], thresholds)
+    normal = _normal_levels(cfg, cache_dir) or {}
     return {
         "current": data["current_ft"],
-        "normal": _normal_stage(cfg, cache_dir),
+        "normal": normal.get("mid"),
+        "normal_low": normal.get("low"),
+        "normal_high": normal.get("high"),
         "flood": thresholds.get("flood_stage") or None,
         "action": thresholds.get("action_stage") or None,
         "major": thresholds.get("major_flood_stage") or None,
         "label": label,
         "color": color,
+        "history": _recent_history(data.get("history", []), 5.0),
     }
 
 

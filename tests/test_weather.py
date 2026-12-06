@@ -2534,10 +2534,9 @@ def test_alert_qr_is_the_same_size_as_the_normal_one():
     assert boxes[True] == boxes[False]
 
 
-def test_river_gauge_shows_water_normal_tick_flood_zones_and_labels_and_the_panel_still_fits():
+def _river_panel(river):
     from PIL import Image
     from modules import weather
-    river = {"current": 11.6, "normal": 4.3, "flood": 30.0, "action": 22.0, "major": 38.0}
     conditions = {
         "temp": 71, "feels_like": 72, "weather_desc": "Partly Cloudy", "humidity": 88,
         "pressure": 28.95, "visibility": 30.8, "uv_index": 0.9, "wind_dir": "SW",
@@ -2549,19 +2548,63 @@ def test_river_gauge_shows_water_normal_tick_flood_zones_and_labels_and_the_pane
     end = weather.draw_conditions_panel(
         img, conditions, {}, 520, 280, header_h=24, qr_plain=True,
         qr_url="https://radar.weather.gov/ridge/standard/KOHX_loop.gif", river=river, gauge_out=boxes)
-    assert end <= 480 - 110  # the garage row still fits below
-    [box] = boxes
-    weather._draw_river_gauge(img, river, box)
-    x0, y0, x1, y1 = box
-    mid = y0 + 3 + 6  # the bar's middle row
-    span = x1 - x0 - 2
+    return img, boxes, end
 
-    def at(ft):
-        return x0 + 1 + int(span * ft / 38)
-    assert img.getpixel((at(8), mid)) == (0, 0, 255)     # water below the current level
-    assert img.getpixel((at(15), mid)) == (255, 255, 255)  # dry above it
-    assert img.getpixel((at(25), mid)) == (255, 255, 0)    # action stage
-    assert img.getpixel((at(32), mid)) == (255, 0, 0)      # flood
-    assert img.getpixel((at(4.3), y0 + 1)) == (0, 0, 0)    # the normal-level tick, above the bar
-    labels = np.array(img.crop((x0, y0 + 18, x1, y1)).convert("L"))
-    assert (labels < 128).any()                            # the markers are named underneath
+
+RIVER = {"current": 14.3, "normal": 4.3, "normal_low": 3.8, "normal_high": 5.1,
+         "flood": 30.0, "action": 22.0, "major": 38.0, "history": [(5.0, 14.0), (0.0, 14.3)]}
+
+
+def test_river_ruler_marks_now_the_flood_zones_and_the_normal_range_and_the_panel_fits():
+    from modules import weather
+    img, [box], end = _river_panel(RIVER)
+    assert end <= 368  # as high as before the river: the garage row and the full hourly boxes fit below
+    weather._draw_river_gauge(img, RIVER, box)
+    x0, y0, x1, y1 = box
+    position, broken = weather._river_scale(RIVER)
+    assert not broken  # 14.3 ft is close enough to action stage for a true scale
+    at = lambda ft: x0 + 1 + round((x1 - x0 - 3) * position(ft))
+    bar_mid = y0 + 10
+    assert img.getpixel((at(10), bar_mid)) == (0, 0, 255)       # water below the current level
+    assert img.getpixel((at(20), bar_mid)) == (255, 255, 255)   # dry above it
+    assert img.getpixel((at(25), bar_mid)) == (255, 255, 0)     # action stage
+    assert img.getpixel((at(33), bar_mid)) == (255, 0, 0)       # flood
+    assert img.getpixel((at(14.3), y0 + 1)) == (0, 0, 0)        # the pointer above the bar
+    assert img.getpixel((at(4.3), y0 + 19)) == (0, 0, 0)        # the normal-range bracket
+    label = img.crop((x0, y0 + 16, x1, y1))
+    assert (0, 0, 0) in {c for _, c in label.getcolors()}
+
+
+def test_river_scale_stretches_the_low_end_for_a_low_river_but_not_near_flood():
+    from modules import weather
+    low = dict(RIVER, current=6.0)
+    position, broken = weather._river_scale(low)
+    assert broken
+    assert position(6.0) > 0.3 > 6.0 / 38                       # far wider than a true scale
+    assert position(0) == 0 and position(99) == 1
+    assert position(10) < position(22) < position(30) < position(38)
+    assert weather._river_scale(dict(RIVER, current=20.0))[1] is False
+
+
+def test_river_trend_words():
+    from modules import weather
+    assert weather._river_trend(RIVER) == "rising"
+    assert weather._river_trend({"history": [(5.0, 10.0), (0.0, 10.05)]}) == "steady"
+    assert weather._river_trend({"history": [(5.0, 10.0), (0.0, 9.0)]}) == "falling"
+    assert weather._river_trend({}) == ""
+
+
+def test_hourly_boxes_keep_their_height_when_there_is_room_to_spare():
+    from PIL import Image
+    from modules import weather
+    hourly = [{"time": "1 PM", "temp": 64, "desc": "Overcast", "precip": 10, "uv": 0}] * 5
+
+    def top_of_boxes(start_y):
+        img = Image.new("RGB", (800, 480), (255, 255, 255))
+        weather._draw_hourly_uv_boxes(img, {"hourly_forecast": hourly}, {}, 520, 280, start_y)
+        ys = [y for y in range(480) if img.getpixel((529, y)) == (0, 0, 0)]
+        return min(ys[1:]), max(ys)
+
+    assert top_of_boxes(350) == top_of_boxes(380)             # spare room does not stretch them
+    top, bottom = top_of_boxes(380)
+    assert bottom - top >= 66

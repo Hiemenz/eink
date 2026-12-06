@@ -442,47 +442,90 @@ def _river_for_panel(config: dict) -> Optional[dict]:
         return None
 
 
-_RIVER_GAUGE_H = 31  # bar, then its marker labels
+_RIVER_GAUGE_H = 29  # marker, scale bar, then the normal-range bracket and its label
+_RIVER_KNEE = 0.72   # share of the scale's width given to its stretched low end
+
+
+def _river_trend(river: dict) -> str:
+    """'rising', 'falling' or 'steady' over the recent history; '' without any."""
+    hist = river.get("history") or []
+    if len(hist) < 2:
+        return ""
+    change = hist[-1][1] - hist[0][1]
+    return "rising" if change >= 0.1 else "falling" if change <= -0.1 else "steady"
+
+
+def _river_scale(river: dict):
+    """(position, broken): where a stage lands along the scale bar, 0 to 1.
+
+    The scale runs to major flood, which leaves a normal range of a few feet a few
+    pixels wide. So its low end is stretched: up to a knee (1.6 times the higher of the
+    current and normal levels) gets 72% of the width, the rest of the scale the other
+    28%, with a break mark at the join. A river already near flood stage gets a true,
+    unbroken scale.
+    """
+    cur, high = river["current"], river.get("normal_high") or river.get("normal") or 0.0
+    flood = river.get("flood")
+    top = river.get("major") or (flood * 1.27 if flood else max(cur * 2, 10.0))
+    knee = max(cur, high) * 1.6
+    stop = river.get("action") or flood or top
+    if knee >= stop - 1:
+        return (lambda ft: max(0.0, min(ft, top)) / top), False
+
+    def position(ft):
+        ft = max(0.0, min(ft, top))
+        if ft <= knee:
+            return _RIVER_KNEE * ft / knee
+        return _RIVER_KNEE + (1 - _RIVER_KNEE) * (ft - knee) / (top - knee)
+    position.knee = knee
+    return position, True
 
 
 def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int, int],
                       config: Optional[dict] = None) -> None:
-    """The river gauge in `box`: blue water up to the current level on a scale that runs
-    to major flood, yellow from action stage and red from flood stage, a black tick at
-    the normal level, and the markers named underneath. Call AFTER the panel's B/W snap
+    """The river on a scale in `box`: a bar with blue water up to the current level
+    (a pointer above it), yellow from action stage and red from flood stage, and under
+    it a bracket over the normal range with its label. Call AFTER the panel's B/W snap
     so the colors survive; the box is kept from the alert recolor, so its white ground
     sets it clear of every field."""
     draw = ImageDraw.Draw(canvas)
     x0, y0, x1, y1 = box[0], box[1], box[2] - 1, box[3] - 1
-    cur, normal, flood = river["current"], river.get("normal"), river.get("flood")
-    top = river.get("major") or (flood * 1.27 if flood else max(cur * 2, 10))
-    inner0, inner_w = x0 + 1, x1 - x0 - 1
-    draw.rectangle([(x0 - 1, y0), (x1 + 1, y1)], fill=(255, 255, 255))
-    by0, by1 = y0 + 3, y0 + 3 + 13
+    BLACK, WHITE = (0, 0, 0), (255, 255, 255)
+    cur, flood, action = river["current"], river.get("flood"), river.get("action")
+    low, high = river.get("normal_low"), river.get("normal_high")
+    position, broken = _river_scale(river)
+    inner0, inner_w = x0 + 1, x1 - x0 - 2
 
     def at(ft):
-        return inner0 + int(inner_w * max(0.0, min(ft, top)) / top)
+        return inner0 + round(inner_w * position(ft))
 
-    draw.rectangle([(x0, by0), (x1, by1)], fill=(255, 255, 255), outline=(0, 0, 0))
-    if river.get("action"):
-        draw.rectangle([(at(river["action"]), by0 + 1), (at(flood or top), by1 - 1)], fill=(255, 255, 0))
+    draw.rectangle([(x0 - 1, y0 + 2), (x1 + 1, y1)], fill=WHITE)
+    by0, by1 = y0 + 6, y0 + 15
+    draw.rectangle([(x0, by0), (x1, by1)], fill=WHITE, outline=BLACK)
+    if action and flood:
+        draw.rectangle([(at(action), by0 + 1), (at(flood), by1 - 1)], fill=(255, 255, 0))
     if flood:
         draw.rectangle([(at(flood), by0 + 1), (x1 - 1, by1 - 1)], fill=(255, 0, 0))
-    draw.rectangle([(inner0, by0 + 3), (max(inner0, at(cur)), by1 - 3)], fill=(0, 0, 255))
-    font = get_font(11, bold=True, config=config or {})
-    label_y = by1 + 3
-    markers = []
-    if normal is not None:
-        draw.line([(at(normal), by0 - 2), (at(normal), by1 + 1)], fill=(0, 0, 0), width=2)
-        markers.append((at(normal), f"normal {normal:.1f}"))
-    if flood:
-        draw.line([(at(flood), by1), (at(flood), by1 + 2)], fill=(0, 0, 0), width=1)
-        markers.append((at(flood), f"floods {flood:g} ft"))
-    for x, text in markers:
-        w = draw.textlength(text, font=font)
-        tx = int(min(max(x - w / 2, x0), x1 - w))
-        draw.text((tx, label_y), text, fill=(0, 0, 0), font=font)
-    _snap_region_2color(canvas, (x0, label_y - 1, x1 + 1, y1 + 1), (255, 255, 255), (0, 0, 0))
+    draw.rectangle([(inner0, by0 + 2), (max(inner0, at(cur)), by1 - 2)], fill=(0, 0, 255))
+    if broken:  # a break in the scale: a white gap with a slash on each side
+        kx = at(position.knee)
+        draw.rectangle([(kx - 1, by0 + 1), (kx + 1, by1 - 1)], fill=WHITE)
+        draw.line([(kx - 3, by1), (kx - 1, by0)], fill=BLACK)
+        draw.line([(kx + 1, by1), (kx + 3, by0)], fill=BLACK)
+    px = at(cur)  # the pointer
+    draw.polygon([(px - 5, y0), (px + 5, y0), (px, y0 + 5)], fill=BLACK)
+    if low is not None and high is not None:
+        bl, bh = at(low), at(high)
+        if bh - bl < 6:
+            bl, bh = bl - 3, bh + 3
+        by = by1 + 4
+        draw.line([(bl, by - 3), (bl, by), (bh, by), (bh, by - 3)], fill=BLACK, width=2)
+        font = get_font(11, bold=True, config=config or {})
+        label = f"normal {low:.1f}-{high:.1f} ft"
+        w = draw.textlength(label, font=font)
+        tx = bh + 6 if bh + 6 + w <= x1 else bl - 6 - w
+        draw.text((tx, by1 + 1), label, fill=BLACK, font=font)
+        _snap_region_2color(canvas, (int(max(x0, tx)) - 1, by1 + 1, int(tx + w) + 2, y1 + 1), WHITE, BLACK)
 
 
 def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h=30, qr_url=None, qr_box_out=None,
@@ -695,12 +738,22 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     # With river data the river takes the Sunrise / Sunset rows' place: a title, then
     # the gauge itself, which is drawn after the B/W snap (see _draw_river_gauge).
     if river:
-        draw.text((text_x, y - 1), f"Harpeth River  {river['current']:.1f} ft",
-                  fill=BLACK, font=_font(17))
-        y += 20
+        trend = _river_trend(river)
+        flood_txt = f"floods at {river['flood']:g} ft" if river.get("flood") else ""
+        for size in range(16, 12, -1):
+            title_font = _font(size)
+            title = f"Harpeth {river['current']:.1f} ft {trend}"
+            small = _font(12)
+            if (draw.textlength(title, font=title_font) + draw.textlength(flood_txt, font=small) + 10
+                    <= text_w):
+                break
+        draw.text((text_x, y - 3), title, fill=BLACK, font=title_font)
+        draw.text((right_x - draw.textlength(flood_txt, font=small), y), flood_txt,
+                  fill=BLACK, font=small)
+        y += 14
         if gauge_out is not None:
             gauge_out.append((text_x, y, right_x + 1, y + _RIVER_GAUGE_H))
-        y += _RIVER_GAUGE_H + 3
+        y += _RIVER_GAUGE_H
     # Sunrise / Sunset rows with delta from yesterday
     sun_font   = _font(20)
     delta_font = _font(13)
@@ -726,14 +779,15 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     # Separator
     y = _separator(y)
 
-    # Moon phase name + illumination, with the drawn moon disc on the right
+    # Moon phase on the left; the drawn moon disc, as large as it always was, on the right
     moon_font = _font(17)
-    moon_str  = f"{conditions['moon_name']}  {conditions['moon_illum']}%"
-    moon_r    = max(8, (row_h - 4) // 2)
+    two_row_h = 2 * row_h
+    moon_r    = max(8, (two_row_h - 6) // 2)
     moon_cx   = right_x - moon_r - 1
-    moon_cy   = y + row_h // 2 - 2
-    draw.text((text_x, y), moon_str, fill=BLACK, font=moon_font)
-    y += row_h + 5  # a little air above the garage row
+    moon_cy   = y + two_row_h // 2 - 3
+    draw.text((text_x, y), conditions["moon_name"], fill=BLACK, font=moon_font)
+    draw.text((text_x, y + row_h), f"{conditions['moon_illum']}% lit", fill=BLACK, font=moon_font)
+    y += two_row_h
 
     age_val  = _moon_age()
     frac_val = _phase_fraction(age_val)
@@ -756,6 +810,9 @@ def _uv_color(uv: float):
         return (255, 128, 0)  # Orange - High
     else:
         return (220, 0, 0)    # Red - Very High/Extreme
+
+
+_HOURLY_BOX_MAX_H = 70  # px; the boxes' height before the garage and river rows were reshaped
 
 
 def _draw_hourly_uv_boxes(canvas, conditions, config, panel_x, panel_w, start_y):
@@ -789,6 +846,11 @@ def _draw_hourly_uv_boxes(canvas, conditions, config, panel_x, panel_w, start_y)
     if not hourly:
         return
 
+    # The boxes take what room is left, but never grow past their usual height: spare
+    # room above them stays spare, and they sit on the bottom edge.
+    box_h = min(height - (start_y + 5) - 2, _HOURLY_BOX_MAX_H)
+    start_y = height - 2 - box_h - 5
+
     # Separator line
     draw.line([(text_x, start_y), (right_x, start_y)], fill=BLACK, width=1)
     y = start_y + 5
@@ -798,7 +860,6 @@ def _draw_hourly_uv_boxes(canvas, conditions, config, panel_x, panel_w, start_y)
         return
 
     UV_STRIPE_H = 4
-    box_h = height - y - 2
     box_w = text_w // box_count
     inner_w = box_w - 8
     inner_h = box_h - 6
