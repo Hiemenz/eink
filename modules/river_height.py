@@ -31,6 +31,7 @@ Stage color bands:
 
 import json
 import os
+import statistics
 import sys
 import time
 from datetime import datetime, timezone
@@ -119,9 +120,12 @@ def _fetch_nws_stages(nws_lid: str) -> dict:
         logger.warning("NWS stages fetch failed for %s: %s", nws_lid, e)
         return {}
 
-    # NWS API nests stages under data.flood.categories
+    # NWS API nests stages under flood.categories: a dict keyed by category name
+    # ({"minor": {"stage": 30, ...}}); older responses used a list of {"name", "stage"}.
     try:
-        cats = data.get("flood", {}).get("categories", [])
+        cats = data.get("flood", {}).get("categories", {})
+        if isinstance(cats, dict):
+            cats = [{"name": name, **(body or {})} for name, body in cats.items()]
         stages = {}
         key_map = {
             "action":   "action_stage",
@@ -132,7 +136,7 @@ def _fetch_nws_stages(nws_lid: str) -> dict:
         for cat in cats:
             name = cat.get("name", "").lower()
             stage = cat.get("stage")
-            if name in key_map and stage is not None:
+            if name in key_map and stage is not None and float(stage) > 0:
                 stages[key_map[name]] = float(stage)
         logger.info("NWS stages for %s: %s", nws_lid, stages)
         return stages
@@ -244,6 +248,112 @@ def _resolve_thresholds(cfg: dict) -> dict:
                 thresholds[k] = nws[k]
 
     return thresholds
+
+
+# ── Normal level ──────────────────────────────────────────────────────────────
+
+USGS_DV_URL = (
+    "https://waterservices.usgs.gov/nwis/dv/"
+    "?format=json&sites={site}&parameterCd=00060&statCd=00003&startDT={start}"
+)
+NWS_RATING_URL = "https://api.water.noaa.gov/nwps/v1/gauges/{lid}/ratings"
+NORMAL_WINDOW_DAYS = 15      # days either side of today, in every past year
+NORMAL_TTL = 7 * 86400       # the record is decades long; a week-old figure is as good
+NORMAL_RECORD_START = "1990-01-01"
+
+
+def _stage_at_flow(rating: List[Tuple[float, float]], flow: float) -> Optional[float]:
+    """Stage (ft) for a flow (cfs), interpolated on a rating curve of (stage, flow)."""
+    for (s0, q0), (s1, q1) in zip(rating, rating[1:]):
+        if q0 <= flow <= q1 and q1 > q0:
+            return s0 + (s1 - s0) * (flow - q0) / (q1 - q0)
+    return None
+
+
+def _seasonal_median_flow(site: str, today: datetime) -> Optional[float]:
+    """Median daily flow (cfs) within NORMAL_WINDOW_DAYS of today's date, over the record."""
+    try:
+        resp = requests.get(USGS_DV_URL.format(site=site, start=NORMAL_RECORD_START), timeout=30)
+        resp.raise_for_status()
+        values = resp.json()["value"]["timeSeries"][0]["values"][0]["value"]
+    except Exception as e:
+        logger.warning("USGS daily flow fetch failed for site %s: %s", site, e)
+        return None
+    day = today.timetuple().tm_yday
+    flows = []
+    for v in values:
+        try:
+            q = float(v["value"])
+            doy = datetime.fromisoformat(v["dateTime"][:10]).timetuple().tm_yday
+        except (KeyError, ValueError):
+            continue
+        gap = abs(doy - day)
+        if q >= 0 and min(gap, 365 - gap) <= NORMAL_WINDOW_DAYS:
+            flows.append(q)
+    return statistics.median(flows) if flows else None
+
+
+def _normal_stage(cfg: dict, cache_dir: str, today: Optional[datetime] = None) -> Optional[float]:
+    """The river's normal stage (ft) for this time of year, or None if it can't be told.
+
+    NWS publishes no normal level, so take the long-term median flow for the season
+    (USGS daily values) and read the stage off the NWS rating curve. Cached for a week.
+    """
+    site = str(cfg.get("site_number", "")).strip()
+    lid = str(cfg.get("nws_lid", "")).strip()
+    today = today or datetime.now()
+    path = os.path.join(cache_dir, "river_normal.json")
+    cached = None
+    try:
+        with open(path) as f:
+            cached = json.load(f)
+    except Exception:
+        pass
+    fresh = (cached and cached.get("site") == site
+             and time.time() - cached.get("fetched_at", 0) < NORMAL_TTL)
+    if fresh:
+        return cached.get("stage")
+    stage = None
+    if site and lid:
+        flow = _seasonal_median_flow(site, today)
+        try:
+            resp = requests.get(NWS_RATING_URL.format(lid=lid), timeout=15)
+            resp.raise_for_status()
+            rating = sorted((r["stage"], r["flow"]) for r in resp.json()["data"] if r["flow"] >= 0)
+            stage = _stage_at_flow(rating, flow) if flow is not None else None
+        except Exception as e:
+            logger.warning("NWS rating curve fetch failed for %s: %s", lid, e)
+    if stage is None:
+        return cached.get("stage") if cached and cached.get("site") == site else None
+    os.makedirs(cache_dir, exist_ok=True)
+    try:
+        with open(path, "w") as f:
+            json.dump({"site": site, "stage": stage, "fetched_at": time.time()}, f)
+    except OSError as e:
+        logger.warning("Could not write river normal cache: %s", e)
+    return stage
+
+
+def river_summary(cfg: dict) -> Optional[dict]:
+    """Where the river stands: {current, normal, flood, label, color}, or None.
+
+    `normal` and `flood` are feet, or None when unknown.
+    """
+    cache_dir = cfg.get("cache_dir", "data/")
+    data = _get_river_data(cfg, cache_dir)
+    if not data:
+        return None
+    thresholds = _resolve_thresholds(cfg)
+    color, label = _stage_color_and_label(data["current_ft"], thresholds)
+    return {
+        "current": data["current_ft"],
+        "normal": _normal_stage(cfg, cache_dir),
+        "flood": thresholds.get("flood_stage") or None,
+        "action": thresholds.get("action_stage") or None,
+        "major": thresholds.get("major_flood_stage") or None,
+        "label": label,
+        "color": color,
+    }
 
 
 # ── Drawing helpers ───────────────────────────────────────────────────────────

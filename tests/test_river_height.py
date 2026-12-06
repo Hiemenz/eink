@@ -445,3 +445,43 @@ class TestGenerate:
             out = rh.generate({})
         assert out == "images/river_display.bmp"
         assert os.path.exists(out)
+
+
+class TestNormalAndFloodLevels:
+    def test_nws_categories_as_a_dict(self):
+        body = {"flood": {"categories": {"major": {"stage": 38}, "moderate": {"stage": 34},
+                                         "minor": {"stage": 30}, "action": {"stage": 22}}}}
+        with patch("modules.river_height.requests.get") as get:
+            get.return_value.json.return_value = body
+            assert rh._fetch_nws_stages("FRAT1") == {
+                "major_flood_stage": 38.0, "moderate_flood_stage": 34.0,
+                "flood_stage": 30.0, "action_stage": 22.0}
+
+    def test_stage_is_read_off_the_rating_curve(self):
+        rating = [(3.0, 3.0), (4.0, 100.0), (5.0, 300.0)]
+        assert rh._stage_at_flow(rating, 200.0) == pytest.approx(4.5)
+        assert rh._stage_at_flow(rating, 1.0) is None  # below the curve
+
+    def test_normal_is_the_seasonal_median_flow_as_a_stage(self, tmp_path):
+        from datetime import datetime
+        today = datetime(2026, 12, 6)
+        daily = [{"value": str(q), "dateTime": f"{y}-12-0{d}T00:00:00.000"}
+                 for y in (2000, 2001, 2002) for d, q in ((1, 90), (5, 100), (8, 110))]
+        daily.append({"value": "5000", "dateTime": "2001-06-01T00:00:00.000"})  # wrong season
+        dv = {"value": {"timeSeries": [{"values": [{"value": daily}]}]}}
+        rating = {"data": [{"stage": 3.0, "flow": 3.0}, {"stage": 4.0, "flow": 100.0},
+                           {"stage": 5.0, "flow": 300.0}]}
+
+        def fake_get(url, **kw):
+            resp = MagicMock()
+            resp.json.return_value = rating if "ratings" in url else dv
+            return resp
+        cfg = {"site_number": "1", "nws_lid": "FRAT1"}
+        with patch("modules.river_height.requests.get", side_effect=fake_get) as get:
+            assert rh._normal_stage(cfg, str(tmp_path), today) == pytest.approx(4.0)
+            n = get.call_count
+            assert rh._normal_stage(cfg, str(tmp_path), today) == pytest.approx(4.0)
+            assert get.call_count == n  # second call comes from the cache
+
+    def test_no_lid_means_no_normal(self, tmp_path):
+        assert rh._normal_stage({"site_number": "1"}, str(tmp_path)) is None
