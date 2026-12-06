@@ -2534,7 +2534,7 @@ def test_alert_qr_is_the_same_size_as_the_normal_one():
     assert boxes[True] == boxes[False]
 
 
-def test_river_gauge_shows_water_normal_tick_and_flood_zones_and_the_panel_still_fits():
+def test_river_gauge_shows_water_normal_tick_flood_zones_and_labels_and_the_panel_still_fits():
     from PIL import Image
     from modules import weather
     river = {"current": 11.6, "normal": 4.3, "flood": 30.0, "action": 22.0, "major": 38.0}
@@ -2553,7 +2553,7 @@ def test_river_gauge_shows_water_normal_tick_and_flood_zones_and_the_panel_still
     [box] = boxes
     weather._draw_river_gauge(img, river, box)
     x0, y0, x1, y1 = box
-    mid = (y0 + y1) // 2
+    mid = y0 + 3 + 6  # the bar's middle row
     span = x1 - x0 - 2
 
     def at(ft):
@@ -2562,4 +2562,6 @@ def test_river_gauge_shows_water_normal_tick_and_flood_zones_and_the_panel_still
     assert img.getpixel((at(15), mid)) == (255, 255, 255)  # dry above it
     assert img.getpixel((at(25), mid)) == (255, 255, 0)    # action stage
     assert img.getpixel((at(32), mid)) == (255, 0, 0)      # flood
-    assert img.getpixel((at(4.3), y0 - 1)) == (0, 0, 0)    # the normal-level tick
+    assert img.getpixel((at(4.3), y0 + 1)) == (0, 0, 0)    # the normal-level tick, above the bar
+    labels = np.array(img.crop((x0, y0 + 18, x1, y1)).convert("L"))
+    assert (labels < 128).any()                            # the markers are named underneath
