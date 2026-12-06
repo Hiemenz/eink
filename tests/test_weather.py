@@ -1422,6 +1422,20 @@ class TestAlertPanelInversionAndParkingInset:
             gaps = [b - a - 1 for a, b in zip(inked, inked[1:])]
             assert max(gaps) >= 6  # clear space between the name and the count
 
+    def test_parking_bar_ticks_mark_where_it_turns_orange_and_red(self, monkeypatch):
+        from modules import weather
+        monkeypatch.setattr(weather, "_get_parking_garages",
+                            lambda c: [{"name": "Second Avenue", "total": 100, "occupied": 60}])
+        img = Image.new("RGB", (800, 480), (255, 255, 255))
+        gauges = []
+        weather._draw_parking_bars(img, {}, 520, 280, 300, gauge_boxes=gauges)
+        [(x0, y0, x1, y1)] = gauges
+        inner = (x1 - 1) - x0 + 1 - 4
+        mid = (y0 + y1) // 2
+        assert img.getpixel((x0 + 2 + int(inner * 0.5), mid)) == (255, 255, 255)   # over the fill
+        assert img.getpixel((x0 + 2 + int(inner * 0.5) - 1, mid)) == (255, 128, 0)  # 60%: orange
+        assert img.getpixel((x0 + 2 + int(inner * 0.75), mid)) == (0, 0, 0)         # past it
+
     @pytest.mark.parametrize("field", [(255, 0, 0), (255, 128, 0), (0, 255, 0)])
     @pytest.mark.parametrize("occupied", [40, 60, 90])
     def test_alert_parking_fill_is_framed_in_white_on_every_field(self, monkeypatch, field, occupied):

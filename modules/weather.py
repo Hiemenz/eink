@@ -934,8 +934,9 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
                        reserve_below=110, rounded=False) -> int:
     """Right-panel parking row: one fullness bar per downtown Franklin garage.
 
-    Two side-by-side cells: a small name and a large count of open spots over a
-    thick bar showing how full the garage is, both readable from across the room.
+    Two side-by-side cells: a large count of open spots with the name and "open"
+    beside it and the percent full at the right, over a thick bar showing how full
+    the garage is, with ticks where its color turns orange (50%) and red (75%).
     Call AFTER the panel's B/W snap. Text is drawn first and its region snapped
     to pure black/white, THEN the colored bars go on as plain rectangles — no
     anti-aliased pixel ever reaches the quantizer. Returns the y after the row
@@ -966,30 +967,38 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
     text_x = panel_x + margin
     text_w = panel_w - 2 * margin
     cell_w = text_w // len(garages)
-    font = get_font(12, bold=True, config=config)
-    count_font = get_font(24, bold=True, config=config)
+    # Two lines of the small font fit within the height of the count's digits.
+    font = get_font(11, bold=True, config=config)
+    count_font = get_font(26, bold=True, config=config)
     probe = ImageDraw.Draw(canvas)
     # Digits are placed by their ink so the big font adds no blank space above.
     _, digit_top, _, digit_bottom = probe.textbbox((0, 0), "888", font=count_font)
     label_h = digit_bottom - digit_top + 3
-    name_y = start_y + (digit_bottom - digit_top) - probe.textbbox((0, 0), "A", font=font)[3]
-    bar_h = 18
+    # Two small lines beside the count: the first's caps top on the digits' top,
+    # the second's baseline on the digits' baseline.
+    cap_top, cap_bottom = probe.textbbox((0, 0), "A", font=font)[1::2]
+    top_y = start_y - cap_top
+    low_y = start_y + (digit_bottom - digit_top) - cap_bottom
+    bar_h = 16
     row_h = label_h + bar_h + 2
 
     draw = ImageDraw.Draw(canvas)
     bars = []
     for i, g in enumerate(garages):
         cx = text_x + i * cell_w
+        right = cx + cell_w - 8
         pct = min(1.0, g["occupied"] / g["total"])
-        # Short enough to sit beside a three-digit count in the large font.
         name = g["name"].replace("Second", "2nd").replace("Fourth", "4th").replace("Avenue", "Ave")
         count = str(max(0, g["total"] - g["occupied"]))
-        word_x = cx + cell_w - 8 - draw.textbbox((0, 0), "open", font=font)[2]
-        count_x = word_x - 3 - draw.textbbox((0, 0), count, font=count_font)[2]
-        draw.text((cx, name_y), name, fill=BLACK, font=font)
-        draw.text((count_x, start_y - digit_top), count, fill=BLACK, font=count_font)
-        draw.text((word_x, name_y), "open", fill=BLACK, font=font)
-        bars.append((cx, cx + cell_w - 8, pct))
+        # The open count leads; the garage's name and "open" stack beside it, and
+        # how full it is sits at the right end, over the bar it describes.
+        draw.text((cx, start_y - digit_top), count, fill=BLACK, font=count_font)
+        word_x = cx + draw.textbbox((0, 0), count, font=count_font)[2] + 6
+        draw.text((word_x, top_y), name, fill=BLACK, font=font)
+        draw.text((word_x, low_y), "open", fill=BLACK, font=font)
+        draw.text((right, top_y), "full", fill=BLACK, font=font, anchor="ra")
+        draw.text((right, low_y), f"{round(pct * 100)}%", fill=BLACK, font=font, anchor="ra")
+        bars.append((cx, right, pct))
     _snap_region_2color(canvas, (text_x, start_y, text_x + text_w, start_y + label_h), WHITE, BLACK)
 
     by = start_y + label_h
@@ -999,12 +1008,18 @@ def _draw_parking_bars(canvas, config, panel_x, panel_w, start_y, gauge_boxes=No
         if gauge_boxes is not None:
             gauge_boxes.append((x0, by, x1 + 1, by + bar_h + 1))
         inset = 4 if alert else 2
-        fill_w = int((x1 - x0 + 1 - 2 * inset) * pct)
+        inner_w = x1 - x0 + 1 - 2 * inset
+        fill_w = int(inner_w * pct)
         if fill_w > 0:
             color = (BLACK if alert else _PARK_GREEN if pct < 0.5
                      else _PARK_ORANGE if pct < 0.75 else _PARK_RED)
             draw.rectangle([(x0 + inset, by + inset),
                             (x0 + inset - 1 + fill_w, by + bar_h - inset)], fill=color)
+        # Ticks where the fill turns orange and red: white over the fill, black past it.
+        for mark in (0.5, 0.75):
+            tx = x0 + inset + int(inner_w * mark)
+            draw.line([(tx, by + inset), (tx, by + bar_h - inset)],
+                      fill=WHITE if tx < x0 + inset + fill_w else BLACK, width=1)
     return start_y + row_h + 3
 
 
