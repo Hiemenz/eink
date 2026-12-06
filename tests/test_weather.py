@@ -1955,6 +1955,17 @@ class TestPanelQr:
         assert {c for _, c in canvas.crop(box).getcolors()} == {(0, 255, 0), (255, 255, 255)}
         assert canvas.getpixel((0, 0)) == (0, 0, 0)  # outside the code is untouched
 
+    def test_tint_can_ink_the_modules_black_for_a_watch(self):
+        from modules.special_weather import ALERT_LEVELS
+        watch = ALERT_LEVELS["Watch"]
+        assert watch["text"] == (0, 0, 0)
+        canvas = Image.new("RGB", (120, 120), (0, 0, 0))
+        qr = W_MOD._crisp_qr(self.URL, 87)
+        canvas.paste(qr, (10, 10))
+        box = (10, 10, 10 + qr.width, 10 + qr.height)
+        W_MOD._tint_qr(canvas, box, watch["color"], watch["text"])
+        assert {c for _, c in canvas.crop(box).getcolors()} == {watch["color"], (0, 0, 0)}
+
     @pytest.mark.parametrize("fraction, face", [(0.0, (0, 0, 0)), (0.5, (255, 255, 255))])
     def test_new_moon_is_black_and_full_moon_is_white(self, fraction, face):
         disc = Image.new("RGB", (40, 40), (255, 255, 255))
@@ -1986,15 +1997,15 @@ def test_alert_bottom_strip_takes_alert_color_white_grid_key(level):
     from PIL import Image
     from modules import weather
     from modules.special_weather import ALERT_LEVELS
-    white, field = (255, 255, 255), ALERT_LEVELS[level]["color"]
+    white, field, text = (255, 255, 255), ALERT_LEVELS[level]["color"], ALERT_LEVELS[level]["text"]
     img = Image.new("RGB", (800, 480), white)
     weather._draw_seven_color_legend(img, None, "KOHX", {}, x1=520, alert={"level": level},
                                      info_lines=["Radar: 4:50 PM", ("20 min old", (255, 0, 0))])
     y0 = 480 - weather._LEGEND_H
     cell = weather._SCALE_CELL_W
     scale_x = 520 - len(weather._SCALE_LABELS) * cell - 6
-    # Info text is white on the alert color, including entries with their own color.
-    assert {c for _, c in img.crop((0, y0 + 1, scale_x - 6, 480)).getcolors()} == {field, white}
+    # Info text takes the level's text color, including entries with their own color.
+    assert {c for _, c in img.crop((0, y0 + 1, scale_x - 6, 480)).getcolors()} == {field, text}
     # No white box behind the key: the strip color shows around it.
     assert img.getpixel((scale_x - 3, y0 + 10)) == field
     assert img.getpixel((scale_x + 5, y0 + 2)) == field
