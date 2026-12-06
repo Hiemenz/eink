@@ -51,3 +51,7 @@
 - Radar tracking alone can point arrows the wrong way, so both maps check it against the 700 hPa wind.
   Track only echo that gets ink, or arrows land on blank map.
 - Send every display preview through `tools/eink_preview.py`, radar maps included.
+
+## The panel's orange reads as yellow
+- The user called the orange Watch screen "yellow". When a color word doesn't match any element, check whether it is
+  how a palette ink looks on the real panel before hunting for another element.

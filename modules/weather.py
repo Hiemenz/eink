@@ -9,6 +9,7 @@ import qrcode
 from modules.fronts import FRONT_STYLES, draw_front, draw_key, fetch_fronts
 from modules.state_facts import STATE_FACTS
 from modules.special_weather import ALERT_LEVELS, alert_headline, get_local_alert
+from modules.sitrep import fetch_severe_map
 from eink_generator import load_config
 from modules.forecast import get_detailed_forecast, generate_forecast_image
 from modules.moon_phase import _moon_age, _phase_fraction, _phase_name, _illumination
@@ -4246,6 +4247,80 @@ def _render_national_radar(config: dict, headers: dict, output_path: str) -> boo
     return True
 
 
+_SITREP_MAP_W = 640  # the 4:3 map at full screen height; the rest is the text column
+
+
+def _wrap_lines(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> List[str]:
+    """Greedy word wrap of `text` to lines no wider than max_w."""
+    lines: List[str] = []
+    for word in text.split():
+        if lines and draw.textlength(f"{lines[-1]} {word}", font=font) <= max_w:
+            lines[-1] += f" {word}"
+        else:
+            lines.append(word)
+    return lines
+
+
+def _render_sitrep_map(config: dict, headers: dict, output_path: str) -> bool:
+    """Render the NWS SitRep's severe-weather outlook map to `output_path`.
+
+    The map takes the left 640 px; the right column carries the headline, when the
+    briefing was issued and the home temperature. False when there is no fresh
+    severe-weather page, so the caller falls back to the US view.
+    """
+    url = config.get("sitrep_url")
+    if not url:
+        return False
+    sitrep = fetch_severe_map(url, headers, float(config.get("sitrep_max_age_hours", 36)))
+    if sitrep is None:
+        return False
+    width, height = config.get("width", 800), config.get("height", 480)
+    col_x = _SITREP_MAP_W
+    picture = sitrep["map"]
+    scale = min(col_x / picture.width, height / picture.height)
+    picture = picture.resize((round(picture.width * scale), round(picture.height * scale)), Image.LANCZOS)
+    raw = Image.new("RGB", (width, height), (255, 255, 255))
+    raw.paste(picture, ((col_x - picture.width) // 2, (height - picture.height) // 2))
+    raw_path = os.path.splitext(output_path)[0] + "_sitrep_raw.bmp"
+    raw.save(raw_path)
+    quantize_to_seven_colors(raw_path, output_path, config.get("more_colors", False), threshold=75)
+
+    # The text goes on after quantizing, in pure black on white, so it stays crisp.
+    canvas = Image.open(output_path).convert("RGB")
+    draw = ImageDraw.Draw(canvas)
+    pad, col_w = 8, width - col_x - 16
+    draw.line([(col_x, 0), (col_x, height)], fill=(0, 0, 0), width=2)
+    y = 14
+    for size in (24, 22, 20, 18, 16):
+        head_font = get_font(size, bold=True, config=config)
+        lines = _wrap_lines(draw, sitrep["heading"], head_font, col_w)
+        if len(lines) <= 5 and all(draw.textlength(line, font=head_font) <= col_w for line in lines):
+            break
+    for line in lines:
+        draw.text((col_x + pad + 2, y), line, fill=(0, 0, 0), font=head_font)
+        y += size + 4
+    small = get_font(14, bold=True, config=config)
+    issued = sitrep["issued"].astimezone().strftime("%a %-I:%M %p")
+    for line in ["NWS Nashville", f"Issued {issued}"]:
+        y += 6
+        draw.text((col_x + pad + 2, y), line, fill=(0, 0, 0), font=small)
+        y += 16
+    loc = config.get("forecast_location", {})
+    lat, lon = loc.get("latitude"), loc.get("longitude")
+    conditions = (fetch_current_conditions(lat, lon, headers)
+                  if lat is not None and lon is not None else None)
+    if conditions:
+        temp_font = get_font(44, bold=True, config=config)
+        draw.text((col_x + pad + 2, height - 96), f"{conditions['temp']}\u00b0F", fill=(0, 0, 0), font=temp_font)
+        for i, line in enumerate(_wrap_lines(draw, str(conditions.get("weather_desc", "")), small, col_w)[:2]):
+            draw.text((col_x + pad + 2, height - 42 + i * 17), line, fill=(0, 0, 0), font=small)
+    _snap_region_2color(canvas, (col_x + 3, 0, width, height), (255, 255, 255), (0, 0, 0))
+    canvas.save(output_path, format="bmp")
+    os.remove(raw_path)
+    logger.info("Saved SitRep severe map to %s", output_path)
+    return True
+
+
 _VIEW_AGE_SLACK = 120  # s; so a push finishing after its cron tick doesn't slip a whole run
 _US_TURN_S = 720       # the US view lasts one scheduled run (cron: every 12 minutes)
 
@@ -4736,8 +4811,11 @@ def generate(config):
             logger.info("Rain covers %.2f%% of the radar map (%s).", rain,
                         "quiet" if quiet else "active")
         # Decided after the local render, which is what measures the rain.
+        # The US view's turn: tomorrow's severe-weather outlook from the NWS SitRep if
+        # there is one, otherwise the US radar.
         if (_national_radar_due(config, config.get("_shown_view"), now, quiet)
-                and _render_national_radar(config, _RADAR_HEADERS, config["quantized_path"])):
+                and (_render_sitrep_map(config, _RADAR_HEADERS, config["quantized_path"])
+                     or _render_national_radar(config, _RADAR_HEADERS, config["quantized_path"]))):
             config["_view_state"] = {"ts": now, "quiet": True, "national": True}
             save_state(STATE_FILE, state)
             return config["quantized_path"]

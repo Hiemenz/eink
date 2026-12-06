@@ -1853,6 +1853,24 @@ class TestNationalRadar:
             assert W_MOD.generate(cfg)
         assert national.called and cfg["_view_state"]["national"] is False
 
+    def test_sitrep_map_takes_the_us_view_turn(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+
+        def fake_local(config, alert=None):
+            config["_rain_percent"] = 0.0
+            return config["quantized_path"], True, None
+
+        shown = {"ts": 0, "quiet": True, "national": False}
+        with patch.object(W_MOD, "_render_sitrep_map", return_value=True) as sitrep, \
+             patch.object(W_MOD, "_render_national_radar") as national, \
+             patch.object(W_MOD, "generate_weather_image", side_effect=fake_local), \
+             patch.object(W_MOD, "calculate_non_bw_percentage", return_value=0.0), \
+             patch.object(W_MOD, "get_local_alert", return_value=None):
+            cfg = {**self.ON, "station": {"name": "KOHX"}, "_shown_view": shown}
+            assert W_MOD.generate(cfg)
+        assert sitrep.called and not national.called
+        assert cfg["_view_state"]["national"] is True  # still the hourly "other view" turn
+
 
 class TestBottomStripInfo:
     @staticmethod

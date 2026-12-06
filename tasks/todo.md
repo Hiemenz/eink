@@ -222,3 +222,19 @@ Original characters only. Preview before any commit.
 - [x] Drop the extra white clear before each color redraw; deep clear every 20th redraw against ghosting
 - [x] Tests, plus a replay of the color display's logs to estimate redraw counts
 - [ ] User approval before merge (merging deploys to the color display)
+
+---
+
+# SitRep severe map replaces the US view (2026-12-05)
+
+Source: NWS Nashville's hand-built Situation Report PDF (`sitrep_url`). Its page 1 is a severe-weather outlook
+map for the next day; the same URL is overwritten as the briefing changes.
+
+- [x] modules/sitrep.py: fetch the PDF; find the page about severe storms / tornadoes (text), take its main
+      landscape map, skip it when the PDF is older than `sitrep_max_age_hours` (36)
+- [x] Render: map fitted to 640x480, quantized with the usual pipeline; a 160 px right column with the heading,
+      when the SitRep was issued and the home temperature (text snapped to pure black/white)
+- [x] generate(): in the US view's turn (quiet, once an hour) use the SitRep map when there is one, else the US map
+- [x] config.yml: `sitrep_url`, `sitrep_max_age_hours`; off when no url
+- [x] Tests (page picking, staleness, fallback), preview with the real PDF, then PR
+- Not doing: flood / other SitRep maps (user skipped the question); showing it outside the quiet slot (user: "replace" the US view)
