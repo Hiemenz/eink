@@ -378,7 +378,7 @@ river_height:
   cache_dir: data/
   site_number: "03432350"               # USGS gauge: Harpeth River at Franklin, TN
   gauge_name: "Harpeth River at Franklin"
-  nws_lid: ""                           # NWS location ID for auto flood stages (optional)
+  nws_lid: "FRAT1"                      # NWS gauge for the flood stages and the rating curve (normal level)
   # Flood stage thresholds in feet (0 = auto-fetch from NWS if nws_lid set)
   action_stage: 0.0
   flood_stage: 0.0

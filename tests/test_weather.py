@@ -2532,3 +2532,34 @@ def test_alert_qr_is_the_same_size_as_the_normal_one():
                                       520, 280, header_h=21, qr_url=url, qr_box_out=boxes[plain],
                                       qr_plain=plain)
     assert boxes[True] == boxes[False]
+
+
+def test_river_gauge_shows_water_normal_tick_and_flood_zones_and_the_panel_still_fits():
+    from PIL import Image
+    from modules import weather
+    river = {"current": 11.6, "normal": 4.3, "flood": 30.0, "action": 22.0, "major": 38.0}
+    conditions = {
+        "temp": 71, "feels_like": 72, "weather_desc": "Partly Cloudy", "humidity": 88,
+        "pressure": 28.95, "visibility": 30.8, "uv_index": 0.9, "wind_dir": "SW",
+        "wind_speed": 14, "wind_gust": 34, "rain_today": 1.73, "rain_7day": 3.08,
+        "sunrise": "6:44 AM", "sunset": "4:32 PM", "moon_name": "Waning Crescent",
+        "moon_illum": 12, "high_today": 72, "low_today": 55, "hourly_forecast": []}
+    img = Image.new("RGB", (800, 480), (255, 255, 255))
+    boxes = []
+    end = weather.draw_conditions_panel(
+        img, conditions, {}, 520, 280, header_h=24, qr_plain=True,
+        qr_url="https://radar.weather.gov/ridge/standard/KOHX_loop.gif", river=river, gauge_out=boxes)
+    assert end <= 480 - 110  # the garage row still fits below
+    [box] = boxes
+    weather._draw_river_gauge(img, river, box)
+    x0, y0, x1, y1 = box
+    mid = (y0 + y1) // 2
+    span = x1 - x0 - 2
+
+    def at(ft):
+        return x0 + 1 + int(span * ft / 38)
+    assert img.getpixel((at(8), mid)) == (0, 0, 255)     # water below the current level
+    assert img.getpixel((at(15), mid)) == (255, 255, 255)  # dry above it
+    assert img.getpixel((at(25), mid)) == (255, 255, 0)    # action stage
+    assert img.getpixel((at(32), mid)) == (255, 0, 0)      # flood
+    assert img.getpixel((at(4.3), y0 - 1)) == (0, 0, 0)    # the normal-level tick

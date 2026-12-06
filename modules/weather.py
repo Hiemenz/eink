@@ -13,7 +13,7 @@ from modules.sitrep import fetch_severe_map
 from eink_generator import load_config
 from modules.forecast import get_detailed_forecast, generate_forecast_image
 from modules.moon_phase import _moon_age, _phase_fraction, _phase_name, _illumination
-from modules.river_height import _get_river_data, _resolve_thresholds, _stage_color_and_label
+from modules.river_height import _get_river_data, _resolve_thresholds, _stage_color_and_label, river_summary
 from modules.air_quality import _get_aqi_data, _aqi_color, _aqi_category
 from modules.election_common import _load_shapes
 from datetime import datetime as _dt, date as _date, timedelta as _td
@@ -430,8 +430,45 @@ def _tint_qr(canvas: Image.Image, box: Tuple[int, int, int, int], color) -> None
     canvas.paste(Image.fromarray(arr, "RGB"), box[:2])
 
 
+def _river_for_panel(config: dict) -> Optional[dict]:
+    """river_summary() for the configured gauge, or None (off, or the data is down)."""
+    river_cfg = config.get("river_height") or {}
+    if not str(river_cfg.get("site_number", "")).strip():
+        return None
+    try:
+        return river_summary(river_cfg)
+    except Exception as e:
+        logger.warning("River row unavailable: %s", e)
+        return None
+
+
+def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int, int]) -> None:
+    """The river gauge in `box`: blue water up to the current level on a scale that runs
+    to major flood, a tick at the normal level, yellow from action stage and red from
+    flood stage. Call AFTER the panel's B/W snap so the colors survive; the box is kept
+    from the alert recolor, so a white frame keeps it clear of every field."""
+    draw = ImageDraw.Draw(canvas)
+    x0, y0, x1, y1 = box[0], box[1], box[2] - 1, box[3] - 1
+    cur, normal, flood = river["current"], river.get("normal"), river.get("flood")
+    top = river.get("major") or (flood * 1.27 if flood else max(cur * 2, 10))
+    inner0, inner_w = x0 + 1, x1 - x0 - 1
+
+    def at(ft):
+        return inner0 + int(inner_w * max(0.0, min(ft, top)) / top)
+
+    draw.rectangle([(x0 - 2, y0 - 3), (x1 + 2, y1 + 2)], fill=(255, 255, 255))
+    draw.rectangle([(x0, y0), (x1, y1)], fill=(255, 255, 255), outline=(0, 0, 0))
+    if river.get("action"):
+        draw.rectangle([(at(river["action"]), y0 + 1), (at(flood or top), y1 - 1)], fill=(255, 255, 0))
+    if flood:
+        draw.rectangle([(at(flood), y0 + 1), (x1 - 1, y1 - 1)], fill=(255, 0, 0))
+    draw.rectangle([(inner0, y0 + 3), (max(inner0, at(cur)), y1 - 3)], fill=(0, 0, 255))
+    if normal is not None:
+        draw.line([(at(normal), y0 - 2), (at(normal), y1 + 1)], fill=(0, 0, 0), width=2)
+
+
 def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h=30, qr_url=None, qr_box_out=None,
-                          moon_out=None, qr_plain=False):
+                          moon_out=None, qr_plain=False, river=None, gauge_out=None):
     """
     Draw the current-conditions data panel on an existing PIL Image.
     panel_x:  left edge of the panel in canvas pixels
@@ -439,6 +476,8 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     header_h: vertical offset where content starts (header drawn externally)
     qr_box_out: optional list; the pasted QR's (x0, y0, x1, y1) is appended to it
     moon_out: optional list; the moon's (cx, cy, r, fraction) is appended to it
+    river: optional river_summary() dict; its gauge takes the moon-name row's place
+    gauge_out: optional list; where the river gauge goes, (x0, y0, x1, y1), for _draw_river_gauge
     """
     draw = ImageDraw.Draw(canvas)
     height = canvas.size[1]
@@ -655,17 +694,39 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     # Separator
     y = _separator(y)
 
-    # Moon phase name + illumination, with drawn moon disc on the right (spans 2 rows)
+    # Moon phase name + illumination, with drawn moon disc on the right (spans 2 rows).
+    # With river data the moon name gives way to the river row, and the disc sits
+    # beside the High / Low line alone.
     moon_font = _font(17)
     moon_str  = f"{conditions['moon_name']}  {conditions['moon_illum']}%"
     hl_str    = f"Today  H{conditions['high_today']}\u00b0 / L{conditions['low_today']}\u00b0"
-    two_row_h = 2 * row_h
-    moon_r    = max(8, (two_row_h - 6) // 2)
-    moon_cx   = right_x - moon_r - 1
-    moon_cy   = y + two_row_h // 2 - 3
-
-    draw.text((text_x, y), moon_str, fill=BLACK, font=moon_font)
-    y += row_h
+    if river:
+        # A gauge: blue water up to the current level over a scale that runs to major
+        # flood, a tick at the normal level, and yellow / red where flooding starts.
+        cur, normal, flood = river["current"], river.get("normal"), river.get("flood")
+        label_font = _font(12)
+        left_txt = f"Harpeth {cur:.1f} ft" + (f"  |  normal {normal:.1f}" if normal is not None else "")
+        draw.text((text_x, y - 1), left_txt, fill=BLACK, font=label_font)
+        if flood:
+            right_txt = f"flood {flood:g} ft"
+            draw.text((right_x - draw.textlength(right_txt, font=label_font), y - 1), right_txt,
+                      fill=BLACK, font=label_font)
+        # The gauge itself is drawn after the panel's B/W snap (_draw_river_gauge), which
+        # would turn its colors black or white; only its place is reserved here.
+        by, bar_h = y + 14, 12
+        if gauge_out is not None:
+            gauge_out.append((text_x, by, right_x + 1, by + bar_h + 1))
+        y += 14 + bar_h + 1
+        moon_r  = max(8, (row_h - 4) // 2)
+        moon_cx = right_x - moon_r - 1
+        moon_cy = y + row_h // 2 - 2
+    else:
+        two_row_h = 2 * row_h
+        moon_r    = max(8, (two_row_h - 6) // 2)
+        moon_cx   = right_x - moon_r - 1
+        moon_cy   = y + two_row_h // 2 - 3
+        draw.text((text_x, y), moon_str, fill=BLACK, font=moon_font)
+        y += row_h
     draw.text((text_x, y), hl_str, fill=BLACK, font=moon_font)
     y += row_h
 
@@ -4545,15 +4606,22 @@ def generate_weather_image(config, alert=None):
         keep_boxes = []  # regions the alert recolor must leave alone
         qr_boxes: list = []
         moon_boxes: list = []
+        river_boxes: list = []
+        river = _river_for_panel(config)
         hourly_start_y = draw_conditions_panel(final_img, conditions, config, radar_w, panel_w, header_h=header_h, qr_url=panel_qr, qr_box_out=qr_boxes,
-                                                 moon_out=moon_boxes, qr_plain=not alert)
+                                                 moon_out=moon_boxes, qr_plain=not alert,
+                                                 river=river, gauge_out=river_boxes)
         keep_boxes.extend(qr_boxes)
+        keep_boxes.extend(river_boxes)
 
         # Snap only the content area (below header) to pure B/W before drawing header text
         panel_bw = final_img.crop((radar_w, header_h, width, height)).convert("L").point(
             lambda px: 255 if px > 128 else 0
         ).convert("RGB")
         final_img.paste(panel_bw, (radar_w, header_h))
+
+        for box in river_boxes:  # colored, so after the snap; kept from the alert recolor
+            _draw_river_gauge(final_img, river, box)
 
         # Draw colored hourly UV boxes (and any river/AQI status badge) AFTER
         # snap so their colors survive quantize
