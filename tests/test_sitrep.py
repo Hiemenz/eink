@@ -68,15 +68,19 @@ def test_render_needs_a_configured_url_and_a_fresh_map(monkeypatch, tmp_path):
     assert weather._render_sitrep_map({"sitrep_url": "http://x"}, {}, out) is False
 
 
-def test_render_fits_the_map_left_and_text_right_in_palette(monkeypatch, tmp_path):
+def test_render_fills_the_screen_with_the_map_and_a_strip(monkeypatch, tmp_path):
     out = str(tmp_path / "out.bmp")
     monkeypatch.setattr(weather, "fetch_severe_map", lambda *a: {
         "heading": "Severe Thunderstorms Sunday", "issued": NOW,
         "map": Image.new("RGB", (1100, 825), (255, 128, 0))})
-    monkeypatch.setattr(weather, "fetch_current_conditions", lambda *a: None)
+    monkeypatch.setattr(weather, "_weather_info_items", lambda *a: ["Now 61\u00b0 Overcast"])
     assert weather._render_sitrep_map({"sitrep_url": "http://x"}, {}, out) is True
     img = Image.open(out).convert("RGB")
     assert img.size == (800, 480)
-    assert img.getpixel((300, 240)) == (255, 128, 0)                  # the map
-    right = {c for _, c in img.crop((645, 0, 800, 480)).getcolors()}
-    assert right == {(255, 255, 255), (0, 0, 0)}                      # crisp text column
+    y0 = 480 - weather._LEGEND_H
+    # Map edge to edge: no sidebar, no white margin, down to the strip.
+    for xy in [(0, 0), (799, 0), (799, y0 - 1), (0, y0 - 1), (400, 200)]:
+        assert img.getpixel(xy) == (255, 128, 0)
+    strip = {c for _, c in img.crop((0, y0 + 1, 800, 480)).getcolors()}
+    assert {(255, 255, 255), (0, 0, 0), (255, 128, 0)} <= strip      # text and the orange key swatch
+    assert strip <= {(255, 255, 255), (0, 0, 0), (255, 0, 0), (0, 255, 0), (255, 255, 0), (255, 128, 0)}
