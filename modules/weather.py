@@ -418,14 +418,18 @@ def _crisp_qr(url: str, max_side: int, plain: bool = False, margin: bool = None)
     return code.make_image(fill_color=ink, back_color=field).convert("RGB")
 
 
-def _tint_qr(canvas: Image.Image, box: Tuple[int, int, int, int], color) -> None:
-    """Swap the black field of a pasted (white-on-black) QR code for `color`.
+def _tint_qr(canvas: Image.Image, box: Tuple[int, int, int, int], color,
+             ink=(255, 255, 255)) -> None:
+    """Recolor a pasted (white-on-black) QR code: the black field becomes `color`
+    and the white modules `ink`, the alert's text color.
 
     Done after the panel's B/W snap, which would turn a light color like green
     white and erase the code.
     """
     arr = np.array(canvas.crop(box).convert("RGB"))
-    arr[(arr == 0).all(axis=-1)] = color
+    field = (arr == 0).all(axis=-1)
+    arr[field] = color
+    arr[~field] = ink
     canvas.paste(Image.fromarray(arr, "RGB"), box[:2])
 
 
@@ -4480,11 +4484,11 @@ def generate_weather_image(config, alert=None):
                        alert_fg=style["text"] if style else (255, 255, 255))
         if style:
             for box in qr_boxes:
-                _tint_qr(final_img, box, style["color"])
+                _tint_qr(final_img, box, style["color"], style["text"])
             # The color swap inverts the moon, so redraw its phase for this field.
             for moon in moon_boxes:
                 _draw_panel_moon(ImageDraw.Draw(final_img), *moon, shadow=style["color"],
-                                 rim=(255, 255, 255))
+                                 rim=style["text"])
 
         # Header bar on the RIGHT panel only — drawn last so snap doesn't erode text
         # Always black, so it stands apart from every alert color on the panel below
@@ -4598,7 +4602,7 @@ def generate_weather_image(config, alert=None):
             qr_x, qr_y = final_img.width - qr_topright.width - 2, _banner_h + 2
             final_img.paste(qr_topright, (qr_x, qr_y))
             _tint_qr(final_img, (qr_x, qr_y, qr_x + qr_topright.width, qr_y + qr_topright.height),
-                     ALERT_LEVELS[alert["level"]]["color"])
+                     ALERT_LEVELS[alert["level"]]["color"], ALERT_LEVELS[alert["level"]]["text"])
         except Exception as e:
             logger.error("Error adding special weather QR code: %s", e)
 
