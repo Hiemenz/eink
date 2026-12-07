@@ -516,27 +516,34 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
         draw.rectangle([(kx - 2, by0 + 2), (kx + 2, by1 - 2)], fill=WHITE)
         draw.line([(kx - 4, by1), (kx - 1, by0)], fill=BLACK, width=2)
         draw.line([(kx + 1, by1), (kx + 4, by0)], fill=BLACK, width=2)
-    px = at(cur)  # the pointer
-    draw.polygon([(px - 6, y0), (px + 6, y0), (px, y0 + 6)], fill=BLACK)
+    # The needle: a black line through the bar at the current level, under the pointer.
+    px = at(cur)
+    draw.rectangle([(px - 3, by0 + 1), (px + 3, by1 - 1)], fill=WHITE)
+    draw.rectangle([(px - 1, by0), (px + 1, by1)], fill=BLACK)
+    draw.polygon([(px - 7, y0), (px + 7, y0), (px, y0 + 7)], fill=BLACK)
 
-    # The ruler's ticks: short every 5 ft, long and numbered every 10 ft.
+    # Ruler ticks every 5 ft, and labels where it matters: the normal range, the
+    # action stage and the flood stage.
     label_y = by1 + 6
-    taken = []  # x-ranges already holding a label
+    labels = []  # (centre x, text), most important first
+    if flood:
+        labels.append((at(flood), f"{flood:g} flood"))
+    if action:
+        labels.append((at(action), f"{action:g}"))
     if low is not None and high is not None:
         bl, bh = at(low), at(high)
         if bh - bl < 6:
             bl, bh = bl - 3, bh + 3
-        draw.rectangle([(bl, by1 + 1), (bh, by1 + 4)], fill=(0, 255, 0))
+        draw.rectangle([(bl, by1 + 1), (bh, by1 + 5)], fill=(0, 255, 0))
+        labels.append(((bl + bh) / 2, "normal"))
     for ft in range(0, int(top) + 1, 5):
         tx = min(max(at(ft), x0 + 1), x1 - 1)
-        long = ft % 10 == 0
-        draw.line([(tx, by1 + 1), (tx, by1 + (6 if long else 3))], fill=BLACK, width=1)
-        if not long:
-            continue
-        text = str(ft)
+        draw.line([(tx, by1 + 1), (tx, by1 + 4)], fill=BLACK, width=1)
+    taken = []
+    for cx, text in labels:
         w = draw.textlength(text, font=font)
-        lx = min(max(tx - w / 2, x0), x1 - w)
-        if any(lx - 2 < b and lx + w + 2 > a for a, b in taken):
+        lx = min(max(cx - w / 2, x0), x1 - w)
+        if any(lx - 3 < b and lx + w + 3 > a for a, b in taken):
             continue
         draw.text((lx, label_y), text, fill=BLACK, font=font)
         taken.append((lx, lx + w))
