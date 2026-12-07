@@ -812,9 +812,15 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     moon_font = _font(15)
     first, _, rest = conditions["moon_name"].rpartition(" ")
     lines = (first, f"{rest} {conditions['moon_illum']}%") if first else (rest, f"{conditions['moon_illum']}% lit")
+    # Centered on the disc: the lines centered on each other, the block's right edge
+    # a gap from the disc, its height centered on the disc's middle.
+    line_h = draw.textbbox((0, 0), "Ag", font=moon_font)[3] + 2
+    block_w = max(draw.textlength(line, font=moon_font) for line in lines)
+    top = moon_cy - line_h  # two lines; the glyphs sit a little high in their box
     for i, line in enumerate(lines):
         w = draw.textlength(line, font=moon_font)
-        draw.text((moon_cx - moon_r - 8 - w, y + i * row_h + 2), line, fill=BLACK, font=moon_font)
+        draw.text((moon_cx - moon_r - 10 - block_w / 2 - w / 2, top + i * line_h), line,
+                  fill=BLACK, font=moon_font)
     y += two_row_h + 4
 
     age_val  = _moon_age()
