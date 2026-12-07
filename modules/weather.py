@@ -557,19 +557,23 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
 
 
 def _draw_sun_icon(draw, cx: int, base_y: int, up: bool) -> None:
-    """A sunrise (arrow up) or sunset (arrow down) icon, about 24 x 19 px: a half sun on
-    a horizon line, two slanted rays, and an arrow above. (cx, base_y) is the horizon's
-    middle."""
+    """A sunrise (arrow up) or sunset (arrow down) icon, about 24 x 20 px: a half sun on
+    a horizon line with two slanted rays, and a bold arrow above it. (cx, base_y) is the
+    horizon's middle."""
     BLACK = (0, 0, 0)
     draw.line([(cx - 12, base_y), (cx + 12, base_y)], fill=BLACK, width=2)
-    r, sy = 6, base_y - 2
+    r, sy = 5, base_y - 2
     draw.pieslice([(cx - r, sy - r), (cx + r, sy + r)], 180, 360, fill=BLACK)
     for sign in (-1, 1):  # a slanted ray on each side
-        draw.line([(cx + sign * 9, sy - 3), (cx + sign * 12, sy - 6)], fill=BLACK, width=2)
-    tip, tail = (base_y - 18, base_y - 11) if up else (base_y - 11, base_y - 18)
-    head = tip + (4 if up else -4)
-    draw.line([(cx, tip), (cx, tail)], fill=BLACK, width=2)
-    draw.line([(cx - 4, head), (cx, tip), (cx + 4, head)], fill=BLACK, width=2)
+        draw.line([(cx + sign * 9, sy - 2), (cx + sign * 12, sy - 5)], fill=BLACK, width=2)
+    # the arrow: a solid head on a 3px stem, 10 px tall and 10 wide
+    top, bot = base_y - 20, base_y - 9
+    stem_a, stem_b = (top + 5, bot) if up else (top, bot - 5)
+    draw.rectangle([(cx - 1, stem_a), (cx + 1, stem_b)], fill=BLACK)
+    if up:
+        draw.polygon([(cx - 5, top + 5), (cx + 5, top + 5), (cx, top)], fill=BLACK)
+    else:
+        draw.polygon([(cx - 5, bot - 5), (cx + 5, bot - 5), (cx, bot)], fill=BLACK)
 
 
 def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h=30, qr_url=None, qr_box_out=None,
@@ -809,20 +813,24 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
             gauge_out.append((text_x, y, right_x + 1, y + _RIVER_GAUGE_H))
         y += _RIVER_GAUGE_H
         y = _separator(y)
-    # Two rows. Sunrise (up arrow) and sunset (down arrow) side by side, then the moon:
-    # its disc, the phase name and its % lit.
-    sun_font  = _font(18)
-    moon_font = _font(17)
+    # Sunrise over sunset on the left; then the moon disc, as large as it always was,
+    # with the phase name over its % lit on the right.
+    sun_font  = _font(17)
+    moon_font = _font(12)
     two_row_h = 2 * row_h
-    moon_r    = max(8, (row_h - 4) // 2)
-    moon_cx   = text_x + moon_r + 1
-    moon_cy   = y + row_h + row_h // 2
-    for i, (up, value) in enumerate(((True, conditions["sunrise"]), (False, conditions["sunset"]))):
-        cx0 = text_x + i * (text_w // 2)
-        _draw_sun_icon(draw, cx0 + 13, y + row_h - 3, up)
-        draw.text((cx0 + 32, y), value, fill=BLACK, font=sun_font)
-    draw.text((moon_cx + moon_r + 10, y + row_h), f"{conditions['moon_name']}  {conditions['moon_illum']}%",
-              fill=BLACK, font=moon_font)
+    moon_r    = max(8, (two_row_h - 6) // 2)
+    lines = (conditions["moon_name"], f"{conditions['moon_illum']}% lit")
+    line_h = draw.textbbox((0, 0), "Ag", font=moon_font)[3] + 3
+    block_w = max(draw.textlength(line, font=moon_font) for line in lines)
+    moon_cx = int(right_x - block_w - 6 - moon_r)
+    moon_cy = y + two_row_h // 2 - 3
+    for i, value in enumerate((conditions["sunrise"], conditions["sunset"])):
+        ry = y + i * row_h
+        _draw_sun_icon(draw, text_x + 13, ry + row_h - 3, up=(i == 0))
+        draw.text((text_x + 30, ry), value, fill=BLACK, font=sun_font)
+    top = moon_cy - len(lines) * line_h // 2 + 3  # the glyphs sit a little high in their box
+    for i, line in enumerate(lines):
+        draw.text((right_x - block_w, top + i * line_h), line, fill=BLACK, font=moon_font)
     y += two_row_h + 4
 
     age_val  = _moon_age()
