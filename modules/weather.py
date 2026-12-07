@@ -793,13 +793,18 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
             gauge_out.append((text_x, y, right_x + 1, y + _RIVER_GAUGE_H))
         y += _RIVER_GAUGE_H
         y = _separator(y)
-    # Sunrise (up arrow) and sunset (down arrow) stack on the left, large enough to read across a room; the
-    # drawn moon disc, as large as it always was, is on the right with its % lit.
+    # Three columns, left to right: sunrise (up arrow) over sunset (down arrow), the moon
+    # disc (as large as it always was), and the phase name over its % lit.
     sun_font  = _font(18)
+    moon_font = _font(14)
     two_row_h = 2 * row_h
     moon_r    = max(8, (two_row_h - 6) // 2)
-    moon_cx   = right_x - moon_r - 1
-    moon_cy   = y + two_row_h // 2 - 3
+    first, _, rest = conditions["moon_name"].rpartition(" ")
+    lines = ((first, rest) if first else (rest,)) + (f"{conditions['moon_illum']}%",)
+    line_h = draw.textbbox((0, 0), "Ag", font=moon_font)[3] + 2
+    block_w = max(draw.textlength(line, font=moon_font) for line in lines)
+    moon_cx = int(right_x - block_w - 8 - moon_r)
+    moon_cy = y + two_row_h // 2 - 3
     for i, (up, value) in enumerate(((True, conditions["sunrise"]), (False, conditions["sunset"]))):
         ry = y + i * row_h
         ax, top, bot = text_x + 9, ry + 3, ry + row_h - 5  # a drawn arrow: up for sunrise, down for sunset
@@ -808,19 +813,9 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
         draw.rectangle([(ax - 2, min(head, tail)), (ax + 2, max(head, tail))], fill=BLACK)
         draw.polygon([(ax - 9, head), (ax + 9, head), (ax, tip)], fill=BLACK)
         draw.text((text_x + 26, ry), value, fill=BLACK, font=sun_font)
-    # The phase name (a word per line) over its own % lit line, beside the disc.
-    moon_font = _font(14)
-    first, _, rest = conditions["moon_name"].rpartition(" ")
-    lines = ((first, rest) if first else (rest,)) + (f"{conditions['moon_illum']}%",)
-    # Centered on the disc: the lines centered on each other, the block's right edge
-    # a gap from the disc, its height centered on the disc's middle.
-    line_h = draw.textbbox((0, 0), "Ag", font=moon_font)[3] + 2
-    block_w = max(draw.textlength(line, font=moon_font) for line in lines)
     top = moon_cy - len(lines) * line_h // 2 + 3  # the glyphs sit a little high in their box
     for i, line in enumerate(lines):
-        w = draw.textlength(line, font=moon_font)
-        draw.text((moon_cx - moon_r - 10 - block_w / 2 - w / 2, top + i * line_h), line,
-                  fill=BLACK, font=moon_font)
+        draw.text((right_x - block_w, top + i * line_h), line, fill=BLACK, font=moon_font)
     y += two_row_h + 4
 
     age_val  = _moon_age()
