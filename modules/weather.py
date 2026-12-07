@@ -484,9 +484,8 @@ def _river_scale(river: dict):
 
 def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int, int],
                       config: Optional[dict] = None) -> None:
-    """The river as a ruler in `box`: a blue bar, with yellow from action stage and red from flood stage. The current level is a white
-    triangle rising from the bar; the normal level is a black upside-down one above
-    it. Under the bar are 5 ft ticks and labels at normal, action and flood. Call
+    """The river as a ruler in `box`: a blue bar, with orange from action stage and red from flood stage. The current level is a white
+    triangle rising from the bar; the normal level is the same triangle flipped, pointing down. Under the bar are 5 ft ticks and labels at normal, action and flood. Call
     AFTER the panel's B/W snap so the colors survive; the box is kept from the alert
     recolor, so its white ground sets it clear of every field."""
     draw = ImageDraw.Draw(canvas)
@@ -507,7 +506,7 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
     draw.rectangle([(x0, by0), (x1, by1)], fill=WHITE, outline=BLACK, width=2)
     draw.rectangle([(x0 + 2, by0 + 2), (x1 - 2, by1 - 2)], fill=(0, 0, 255))  # the whole bar is blue
     if action and flood:
-        draw.rectangle([(at(action), by0 + 2), (at(flood), by1 - 2)], fill=(255, 255, 0))
+        draw.rectangle([(at(action), by0 + 2), (at(flood), by1 - 2)], fill=(255, 128, 0))
     if flood:
         draw.rectangle([(at(flood), by0 + 2), (x1 - 2, by1 - 2)], fill=(255, 0, 0))
     if broken:  # a break in the scale: a white gap with a slash on each side
@@ -532,8 +531,9 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
         bl, bh = at(low), at(high)
         if bh - bl < 6:
             bl, bh = bl - 3, bh + 3
-        nx = (bl + bh) // 2  # normal level: an upside-down triangle over the bar
-        draw.polygon([(nx - 6, y0), (nx + 6, y0), (nx, by0 - 1)], fill=BLACK)
+        nx = (bl + bh) // 2  # normal level: the current-level triangle, flipped, hanging from the bar's top
+        draw.polygon([(nx - 11, by0), (nx + 11, by0), (nx, by1)], fill=BLACK)
+        draw.polygon([(nx - 7, by0 + 2), (nx + 7, by0 + 2), (nx, by1 - 5)], fill=WHITE)
         labels.append((nx, "normal"))
     for ft in range(0, int(top) + 1, 5):
         tx = min(max(at(ft), x0 + 1), x1 - 1)
