@@ -808,15 +808,15 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
         draw.rectangle([(ax - 2, min(head, tail)), (ax + 2, max(head, tail))], fill=BLACK)
         draw.polygon([(ax - 9, head), (ax + 9, head), (ax, tip)], fill=BLACK)
         draw.text((text_x + 26, ry), value, fill=BLACK, font=sun_font)
-    # The phase name over its % lit, right-aligned against the disc ("Waning" / "Crescent 2%").
-    moon_font = _font(15)
+    # The phase name (a word per line) over its own % lit line, beside the disc.
+    moon_font = _font(14)
     first, _, rest = conditions["moon_name"].rpartition(" ")
-    lines = (first, f"{rest} {conditions['moon_illum']}%") if first else (rest, f"{conditions['moon_illum']}% lit")
+    lines = ((first, rest) if first else (rest,)) + (f"{conditions['moon_illum']}%",)
     # Centered on the disc: the lines centered on each other, the block's right edge
     # a gap from the disc, its height centered on the disc's middle.
     line_h = draw.textbbox((0, 0), "Ag", font=moon_font)[3] + 2
     block_w = max(draw.textlength(line, font=moon_font) for line in lines)
-    top = moon_cy - line_h  # two lines; the glyphs sit a little high in their box
+    top = moon_cy - len(lines) * line_h // 2 + 3  # the glyphs sit a little high in their box
     for i, line in enumerate(lines):
         w = draw.textlength(line, font=moon_font)
         draw.text((moon_cx - moon_r - 10 - block_w / 2 - w / 2, top + i * line_h), line,
