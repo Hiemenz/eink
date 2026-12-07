@@ -484,10 +484,12 @@ def _river_scale(river: dict):
 
 def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int, int],
                       config: Optional[dict] = None) -> None:
-    """The river as a ruler in `box`: a blue bar, with orange from action stage and red from flood stage. The current level is a white
-    triangle rising from the bar; the normal level is the same triangle flipped, pointing down. Under the bar are 5 ft ticks and labels at normal, action and flood. Call
-    AFTER the panel's B/W snap so the colors survive; the box is kept from the alert
-    recolor, so its white ground sets it clear of every field."""
+    """The river as a ruler in `box`: a blue bar, orange from action stage and red from
+    flood stage. The current level is a white triangle pointing down at the bar; the
+    normal level is the same triangle pointing up. Under the bar are 5 ft ticks and
+    labels at normal, action and flood. Call AFTER the panel's B/W snap so the colors
+    survive; the box is kept from the alert recolor, so its white ground sets it clear
+    of every field."""
     draw = ImageDraw.Draw(canvas)
     x0, y0, x1, y1 = box[0], box[1], box[2] - 1, box[3] - 1
     BLACK, WHITE = (0, 0, 0), (255, 255, 255)
@@ -514,10 +516,15 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
         draw.rectangle([(kx - 2, by0 + 2), (kx + 2, by1 - 2)], fill=WHITE)
         draw.line([(kx - 4, by1), (kx - 1, by0)], fill=BLACK, width=2)
         draw.line([(kx + 1, by1), (kx + 4, by0)], fill=BLACK, width=2)
-    # Current level: a white triangle with a black rim, rising from the bar at the water's edge.
-    px = at(cur)
-    draw.polygon([(px - 11, by1), (px + 11, by1), (px, y0)], fill=BLACK)
-    draw.polygon([(px - 7, by1 - 2), (px + 7, by1 - 2), (px, y0 + 6)], fill=WHITE)
+    def marker(cx, up):
+        """A white triangle with a black rim, as tall as the bar and pointer row together."""
+        base, tip = (by1, y0) if up else (y0, by1)
+        step = -1 if up else 1
+        draw.polygon([(cx - 11, base), (cx + 11, base), (cx, tip)], fill=BLACK)
+        draw.polygon([(cx - 7, base + 2 * step), (cx + 7, base + 2 * step), (cx, tip + 6 * -step)], fill=WHITE)
+
+    px = at(cur)  # current level: pointing down at the bar
+    marker(px, up=False)
 
     # Ruler ticks every 5 ft, and labels where it matters: the normal range, the
     # action stage and the flood stage.
@@ -531,9 +538,8 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
         bl, bh = at(low), at(high)
         if bh - bl < 6:
             bl, bh = bl - 3, bh + 3
-        nx = (bl + bh) // 2  # normal level: the current-level triangle, flipped, hanging from the bar's top
-        draw.polygon([(nx - 11, by0), (nx + 11, by0), (nx, by1)], fill=BLACK)
-        draw.polygon([(nx - 7, by0 + 2), (nx + 7, by0 + 2), (nx, by1 - 5)], fill=WHITE)
+        nx = (bl + bh) // 2  # normal level: the same triangle, pointing up
+        marker(nx, up=True)
         labels.append((nx, "normal"))
     for ft in range(0, int(top) + 1, 5):
         tx = min(max(at(ft), x0 + 1), x1 - 1)
