@@ -2569,10 +2569,10 @@ def test_river_ruler_marks_now_the_flood_zones_and_the_normal_range_and_the_pane
     assert img.getpixel((at(20), bar_mid)) == (0, 0, 255)   # the bar is blue above it too
     assert img.getpixel((at(25), bar_mid)) == (255, 128, 0)     # action stage
     assert img.getpixel((at(33), bar_mid)) == (255, 0, 0)       # flood
-    assert img.getpixel((at(14.3), y0 + 1)) == (0, 0, 0)        # the current-level triangle's tip
-    assert img.getpixel((at(14.3), y0 + 12)) == (255, 255, 255)  # ...is white inside
+    assert img.getpixel((at(14.3), y0 + 1)) == (0, 0, 0)        # the current-level triangle's rim, pointing down
+    assert img.getpixel((at(14.3), y0 + 8)) == (255, 255, 255)  # ...is white inside
     band_y = y0 + 6 + weather._RIVER_BAR_H + 3
-    assert img.getpixel((at(4.3), y0 + 6 + 1)) == (0, 0, 0)     # the flipped normal-level triangle
+    assert img.getpixel((at(4.3), y0 + 1)) == (0, 0, 0)         # the normal-level triangle's tip, pointing up
     assert img.getpixel((at(30), band_y - 1)) == (0, 0, 0)       # a long ruler tick at 30 ft
     label = img.crop((x0, y0 + 6 + weather._RIVER_BAR_H + 7, x1, y1))
     assert (0, 0, 0) in {c for _, c in label.getcolors()}
