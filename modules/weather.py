@@ -816,13 +816,17 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     # Sunrise over sunset on the left; then the moon disc, as large as it always was,
     # with the phase name over its % lit on the right.
     sun_font  = _font(17)
-    moon_font = _font(12)
     two_row_h = 2 * row_h
     moon_r    = max(8, (two_row_h - 6) // 2)
     lines = (conditions["moon_name"], f"{conditions['moon_illum']}% lit")
+    sun_w = 30 + max(draw.textlength(t, font=sun_font) for t in (conditions["sunrise"], conditions["sunset"]))
+    for msize in range(16, 11, -1):  # the largest phase text that fits between the sun times and the panel edge
+        moon_font = _font(msize)
+        block_w = max(draw.textlength(line, font=moon_font) for line in lines)
+        if sun_w + 5 + 2 * moon_r + 5 + block_w <= text_w:
+            break
     line_h = draw.textbbox((0, 0), "Ag", font=moon_font)[3] + 3
-    block_w = max(draw.textlength(line, font=moon_font) for line in lines)
-    moon_cx = int(right_x - block_w - 6 - moon_r)
+    moon_cx = int(right_x - block_w - 5 - moon_r)
     moon_cy = y + two_row_h // 2 - 3
     for i, value in enumerate((conditions["sunrise"], conditions["sunset"])):
         ry = y + i * row_h
@@ -830,7 +834,9 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
         draw.text((text_x + 30, ry), value, fill=BLACK, font=sun_font)
     top = moon_cy - len(lines) * line_h // 2 + 3  # the glyphs sit a little high in their box
     for i, line in enumerate(lines):
-        draw.text((right_x - block_w, top + i * line_h), line, fill=BLACK, font=moon_font)
+        # centered on each other, so the % lit sits under the middle of the phase name
+        draw.text((right_x - block_w / 2 - draw.textlength(line, font=moon_font) / 2, top + i * line_h),
+                  line, fill=BLACK, font=moon_font)
     y += two_row_h + 4
 
     age_val  = _moon_age()
