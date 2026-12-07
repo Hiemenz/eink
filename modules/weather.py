@@ -808,9 +808,13 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
         draw.rectangle([(ax - 2, min(head, tail)), (ax + 2, max(head, tail))], fill=BLACK)
         draw.polygon([(ax - 9, head), (ax + 9, head), (ax, tip)], fill=BLACK)
         draw.text((text_x + 26, ry), value, fill=BLACK, font=sun_font)
-    lit = f"{conditions['moon_illum']}%"
-    draw.text((moon_cx - moon_r - 8 - draw.textlength(lit, font=sun_font), y + (two_row_h - 20) // 2 - 2),
-              lit, fill=BLACK, font=sun_font)
+    # The phase name over its % lit, right-aligned against the disc ("Waning" / "Crescent 2%").
+    moon_font = _font(15)
+    first, _, rest = conditions["moon_name"].rpartition(" ")
+    lines = (first, f"{rest} {conditions['moon_illum']}%") if first else (rest, f"{conditions['moon_illum']}% lit")
+    for i, line in enumerate(lines):
+        w = draw.textlength(line, font=moon_font)
+        draw.text((moon_cx - moon_r - 8 - w, y + i * row_h + 2), line, fill=BLACK, font=moon_font)
     y += two_row_h + 4
 
     age_val  = _moon_age()
