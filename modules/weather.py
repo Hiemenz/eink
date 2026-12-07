@@ -517,8 +517,9 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
         draw.line([(kx - 4, by1), (kx - 1, by0)], fill=BLACK, width=2)
         draw.line([(kx + 1, by1), (kx + 4, by0)], fill=BLACK, width=2)
     def marker(cx, up):
-        """A white triangle with a black rim, as tall as the bar and pointer row together."""
-        base, tip = (by1, y0) if up else (y0, by1)
+        """A white triangle with a black rim, as tall as the bar and pointer row together;
+        the up-pointing one sits 3px lower."""
+        base, tip = (by1 + 3, y0 + 3) if up else (y0, by1)
         step = -1 if up else 1
         draw.polygon([(cx - 11, base), (cx + 11, base), (cx, tip)], fill=BLACK)
         draw.polygon([(cx - 7, base + 2 * step), (cx + 7, base + 2 * step), (cx, tip + 6 * -step)], fill=WHITE)
@@ -792,15 +793,21 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
             gauge_out.append((text_x, y, right_x + 1, y + _RIVER_GAUGE_H))
         y += _RIVER_GAUGE_H
         y = _separator(y)
-    # Sunrise and sunset stack on the left, large enough to read across a room; the
+    # Sunrise (up arrow) and sunset (down arrow) stack on the left, large enough to read across a room; the
     # drawn moon disc, as large as it always was, is on the right with its % lit.
     sun_font  = _font(18)
     two_row_h = 2 * row_h
     moon_r    = max(8, (two_row_h - 6) // 2)
     moon_cx   = right_x - moon_r - 1
     moon_cy   = y + two_row_h // 2 - 3
-    for i, (label, value) in enumerate((("Sunrise", conditions["sunrise"]), ("Sunset", conditions["sunset"]))):
-        draw.text((text_x, y + i * row_h), f"{label} {value}", fill=BLACK, font=sun_font)
+    for i, (up, value) in enumerate(((True, conditions["sunrise"]), (False, conditions["sunset"]))):
+        ry = y + i * row_h
+        ax, top, bot = text_x + 9, ry + 3, ry + row_h - 5  # a drawn arrow: up for sunrise, down for sunset
+        tip, tail = (top, bot) if up else (bot, top)
+        head = tip + (10 if up else -10)
+        draw.rectangle([(ax - 2, min(head, tail)), (ax + 2, max(head, tail))], fill=BLACK)
+        draw.polygon([(ax - 9, head), (ax + 9, head), (ax, tip)], fill=BLACK)
+        draw.text((text_x + 26, ry), value, fill=BLACK, font=sun_font)
     lit = f"{conditions['moon_illum']}%"
     draw.text((moon_cx - moon_r - 8 - draw.textlength(lit, font=sun_font), y + (two_row_h - 20) // 2 - 2),
               lit, fill=BLACK, font=sun_font)
