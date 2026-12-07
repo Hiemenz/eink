@@ -442,8 +442,8 @@ def _river_for_panel(config: dict) -> Optional[dict]:
         return None
 
 
-_RIVER_BAR_H = 18      # the scale bar is as thick as the parking bars
-_RIVER_GAUGE_H = 6 + _RIVER_BAR_H + 15  # pointer, scale bar, then the normal-range bracket and label
+_RIVER_BAR_H = 14      # the ruler's bar
+_RIVER_GAUGE_H = 6 + _RIVER_BAR_H + 19  # pointer, bar, then the tick marks and their labels
 _RIVER_KNEE = 0.72   # share of the scale's width given to its stretched low end
 
 
@@ -484,18 +484,21 @@ def _river_scale(river: dict):
 
 def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int, int],
                       config: Optional[dict] = None) -> None:
-    """The river on a scale in `box`: a bar with blue water up to the current level
-    (a pointer above it), yellow from action stage and red from flood stage, and under
-    it a bracket over the normal range with its label. Call AFTER the panel's B/W snap
-    so the colors survive; the box is kept from the alert recolor, so its white ground
-    sets it clear of every field."""
+    """The river as a ruler in `box`: a bar with blue water up to the current level
+    (a pointer above it), yellow from action stage and red from flood stage. Under it
+    are tick marks (every 5 ft, numbered every 10 ft) and, over the normal range, a
+    green band labeled "normal". Call AFTER the panel's B/W snap so the colors survive;
+    the box is kept from the alert recolor, so its white ground sets it clear of every
+    field."""
     draw = ImageDraw.Draw(canvas)
     x0, y0, x1, y1 = box[0], box[1], box[2] - 1, box[3] - 1
     BLACK, WHITE = (0, 0, 0), (255, 255, 255)
     cur, flood, action = river["current"], river.get("flood"), river.get("action")
     low, high = river.get("normal_low"), river.get("normal_high")
     position, broken = _river_scale(river)
+    top = river.get("major") or (flood * 1.27 if flood else max(cur * 2, 10.0))
     inner0, inner_w = x0 + 1, x1 - x0 - 2
+    font = get_font(10, bold=True, config=config or {})
 
     def at(ft):
         return inner0 + round(inner_w * position(ft))
@@ -507,7 +510,7 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
         draw.rectangle([(at(action), by0 + 2), (at(flood), by1 - 2)], fill=(255, 255, 0))
     if flood:
         draw.rectangle([(at(flood), by0 + 2), (x1 - 2, by1 - 2)], fill=(255, 0, 0))
-    draw.rectangle([(inner0 + 1, by0 + 3), (max(inner0 + 1, at(cur)), by1 - 3)], fill=(0, 0, 255))
+    draw.rectangle([(inner0 + 1, by0 + 2), (max(inner0 + 1, at(cur)), by1 - 2)], fill=(0, 0, 255))
     if broken:  # a break in the scale: a white gap with a slash on each side
         kx = at(position.knee)
         draw.rectangle([(kx - 2, by0 + 2), (kx + 2, by1 - 2)], fill=WHITE)
@@ -515,18 +518,35 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
         draw.line([(kx + 1, by1), (kx + 4, by0)], fill=BLACK, width=2)
     px = at(cur)  # the pointer
     draw.polygon([(px - 6, y0), (px + 6, y0), (px, y0 + 6)], fill=BLACK)
+
+    # The ruler's ticks: short every 5 ft, long and numbered every 10 ft.
+    label_y = by1 + 7
+    taken = []  # x-ranges already holding a label
     if low is not None and high is not None:
         bl, bh = at(low), at(high)
         if bh - bl < 6:
             bl, bh = bl - 3, bh + 3
-        by = by1 + 5
-        draw.line([(bl, by - 3), (bl, by), (bh, by), (bh, by - 3)], fill=BLACK, width=2)
-        font = get_font(11, bold=True, config=config or {})
-        label = f"normal {low:.1f}-{high:.1f} ft"
-        w = draw.textlength(label, font=font)
-        tx = bh + 6 if bh + 6 + w <= x1 else bl - 6 - w
-        draw.text((tx, by1 + 3), label, fill=BLACK, font=font)
-        _snap_region_2color(canvas, (int(max(x0, tx)) - 1, by1 + 3, int(tx + w) + 2, y1 + 1), WHITE, BLACK)
+        draw.rectangle([(bl, by1 + 1), (bh, by1 + 5)], fill=(0, 255, 0))
+        text = "normal"
+        w = draw.textlength(text, font=font)
+        tx = min(max(x0, (bl + bh - w) / 2), x1 - w)
+        draw.text((tx, label_y), text, fill=BLACK, font=font)
+        taken.append((tx - 3, tx + w + 3))
+        _snap_region_2color(canvas, (int(tx) - 1, label_y, int(tx + w) + 2, y1 + 1), WHITE, BLACK)
+    for ft in range(0, int(top) + 1, 5):
+        tx = min(max(at(ft), x0 + 1), x1 - 1)
+        long = ft % 10 == 0
+        draw.line([(tx, by1 + 1), (tx, by1 + (6 if long else 3))], fill=BLACK, width=1)
+        if not long:
+            continue
+        text = str(ft)
+        w = draw.textlength(text, font=font)
+        lx = min(max(tx - w / 2, x0), x1 - w)
+        if any(lx - 2 < b and lx + w + 2 > a for a, b in taken):
+            continue
+        draw.text((lx, label_y), text, fill=BLACK, font=font)
+        taken.append((lx, lx + w))
+        _snap_region_2color(canvas, (int(lx) - 1, label_y, int(lx + w) + 2, y1 + 1), WHITE, BLACK)
 
 
 def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h=30, qr_url=None, qr_box_out=None,
@@ -538,7 +558,7 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     header_h: vertical offset where content starts (header drawn externally)
     qr_box_out: optional list; the pasted QR's (x0, y0, x1, y1) is appended to it
     moon_out: optional list; the moon's (cx, cy, r, fraction) is appended to it
-    river: optional river_summary() dict; its gauge takes the Sunrise / Sunset rows' place
+    river: optional river_summary() dict; its ruler gauge goes between the rain and sunrise rows
     gauge_out: optional list; where the river gauge goes, (x0, y0, x1, y1), for _draw_river_gauge
     """
     draw = ImageDraw.Draw(canvas)
@@ -765,39 +785,21 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
         if gauge_out is not None:
             gauge_out.append((text_x, y, right_x + 1, y + _RIVER_GAUGE_H))
         y += _RIVER_GAUGE_H
-    # Sunrise / Sunset rows with delta from yesterday
-    sun_font   = _font(20)
-    delta_font = _font(13)
-    sun_rows = [] if river else [
-        ("Sunrise", conditions["sunrise"], conditions.get("sunrise_delta", "")),
-        ("Sunset",  conditions["sunset"],  conditions.get("sunset_delta", "")),
-    ]
-    for label, value, delta in sun_rows:
-        draw.text((text_x, y), label, fill=BLACK, font=sun_font)
-        val_bbox = draw.textbbox((0, 0), value, font=sun_font)
-        val_w = val_bbox[2] - val_bbox[0]
-        draw.text((right_x - val_w, y), value, fill=BLACK, font=sun_font)
-        if delta:
-            d_bb = draw.textbbox((0, 0), delta, font=delta_font)
-            d_w  = d_bb[2] - d_bb[0]
-            d_h  = d_bb[3] - d_bb[1]
-            # Right-align delta just left of the time value
-            dx = right_x - val_w - d_w - 5
-            dy = y + (row_h - d_h) // 2
-            draw.text((dx, dy), delta, fill=BLACK, font=delta_font)
-        y += row_h
-
-    # Separator
-    y = _separator(y)
-
-    # Moon phase on the left; the drawn moon disc, as large as it always was, on the right
-    moon_font = _font(17)
+        y = _separator(y)
+    # Sunrise and sunset stack on the left; the moon's name and light sit beside the
+    # drawn moon disc on the right, as large as it always was.
+    sun_font  = _font(15)
+    moon_font = _font(12)
     two_row_h = 2 * row_h
     moon_r    = max(8, (two_row_h - 6) // 2)
     moon_cx   = right_x - moon_r - 1
     moon_cy   = y + two_row_h // 2 - 3
-    draw.text((text_x, y), conditions["moon_name"], fill=BLACK, font=moon_font)
-    draw.text((text_x, y + row_h), f"{conditions['moon_illum']}% lit", fill=BLACK, font=moon_font)
+    for i, (label, value) in enumerate((("Sunrise", conditions["sunrise"]), ("Sunset", conditions["sunset"]))):
+        draw.text((text_x, y + i * row_h), f"{label} {value}", fill=BLACK, font=sun_font)
+    first, _, rest = conditions["moon_name"].rpartition(" ")  # "Waning" / "Crescent 6%"
+    for i, line in enumerate((first, f"{rest} {conditions['moon_illum']}%")):
+        w = draw.textlength(line, font=moon_font)
+        draw.text((moon_cx - moon_r - 6 - w, y + i * row_h + 2), line, fill=BLACK, font=moon_font)
     y += two_row_h + 4
 
     age_val  = _moon_age()
