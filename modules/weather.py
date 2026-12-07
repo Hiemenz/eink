@@ -484,8 +484,7 @@ def _river_scale(river: dict):
 
 def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int, int],
                       config: Optional[dict] = None) -> None:
-    """The river as a ruler in `box`: a bar with blue water up to the current level,
-    yellow from action stage and red from flood stage. The current level is a white
+    """The river as a ruler in `box`: a blue bar, with yellow from action stage and red from flood stage. The current level is a white
     triangle rising from the bar; the normal level is a black upside-down one above
     it. Under the bar are 5 ft ticks and labels at normal, action and flood. Call
     AFTER the panel's B/W snap so the colors survive; the box is kept from the alert
@@ -506,11 +505,11 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
     draw.rectangle([(x0 - 1, y0), (x1 + 1, y1)], fill=WHITE)
     by0, by1 = y0 + 6, y0 + 6 + _RIVER_BAR_H
     draw.rectangle([(x0, by0), (x1, by1)], fill=WHITE, outline=BLACK, width=2)
+    draw.rectangle([(x0 + 2, by0 + 2), (x1 - 2, by1 - 2)], fill=(0, 0, 255))  # the whole bar is blue
     if action and flood:
         draw.rectangle([(at(action), by0 + 2), (at(flood), by1 - 2)], fill=(255, 255, 0))
     if flood:
         draw.rectangle([(at(flood), by0 + 2), (x1 - 2, by1 - 2)], fill=(255, 0, 0))
-    draw.rectangle([(inner0 + 1, by0 + 2), (max(inner0 + 1, at(cur)), by1 - 2)], fill=(0, 0, 255))
     if broken:  # a break in the scale: a white gap with a slash on each side
         kx = at(position.knee)
         draw.rectangle([(kx - 2, by0 + 2), (kx + 2, by1 - 2)], fill=WHITE)

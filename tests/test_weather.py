@@ -2565,8 +2565,8 @@ def test_river_ruler_marks_now_the_flood_zones_and_the_normal_range_and_the_pane
     assert not broken  # 14.3 ft is close enough to action stage for a true scale
     at = lambda ft: x0 + 1 + round((x1 - x0 - 3) * position(ft))
     bar_mid = y0 + 6 + weather._RIVER_BAR_H // 2
-    assert img.getpixel((at(10), bar_mid)) == (0, 0, 255)       # water below the current level
-    assert img.getpixel((at(20), bar_mid)) == (255, 255, 255)   # dry above it
+    assert img.getpixel((at(10), bar_mid)) == (0, 0, 255)       # blue below the current level
+    assert img.getpixel((at(20), bar_mid)) == (0, 0, 255)   # the bar is blue above it too
     assert img.getpixel((at(25), bar_mid)) == (255, 255, 0)     # action stage
     assert img.getpixel((at(33), bar_mid)) == (255, 0, 0)       # flood
     assert img.getpixel((at(14.3), y0 + 1)) == (0, 0, 0)        # the current-level triangle's tip
