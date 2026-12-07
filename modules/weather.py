@@ -442,8 +442,8 @@ def _river_for_panel(config: dict) -> Optional[dict]:
         return None
 
 
-_RIVER_BAR_H = 14      # the ruler's bar
-_RIVER_GAUGE_H = 6 + _RIVER_BAR_H + 19  # pointer, bar, then the tick marks and their labels
+_RIVER_BAR_H = 15      # the ruler's bar
+_RIVER_GAUGE_H = 6 + _RIVER_BAR_H + 22  # pointer, bar, then the tick marks and their labels
 _RIVER_KNEE = 0.72   # share of the scale's width given to its stretched low end
 
 
@@ -498,7 +498,7 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
     position, broken = _river_scale(river)
     top = river.get("major") or (flood * 1.27 if flood else max(cur * 2, 10.0))
     inner0, inner_w = x0 + 1, x1 - x0 - 2
-    font = get_font(10, bold=True, config=config or {})
+    font = get_font(13, bold=True, config=config or {})
 
     def at(ft):
         return inner0 + round(inner_w * position(ft))
@@ -520,19 +520,13 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
     draw.polygon([(px - 6, y0), (px + 6, y0), (px, y0 + 6)], fill=BLACK)
 
     # The ruler's ticks: short every 5 ft, long and numbered every 10 ft.
-    label_y = by1 + 7
+    label_y = by1 + 6
     taken = []  # x-ranges already holding a label
     if low is not None and high is not None:
         bl, bh = at(low), at(high)
         if bh - bl < 6:
             bl, bh = bl - 3, bh + 3
-        draw.rectangle([(bl, by1 + 1), (bh, by1 + 5)], fill=(0, 255, 0))
-        text = "normal"
-        w = draw.textlength(text, font=font)
-        tx = min(max(x0, (bl + bh - w) / 2), x1 - w)
-        draw.text((tx, label_y), text, fill=BLACK, font=font)
-        taken.append((tx - 3, tx + w + 3))
-        _snap_region_2color(canvas, (int(tx) - 1, label_y, int(tx + w) + 2, y1 + 1), WHITE, BLACK)
+        draw.rectangle([(bl, by1 + 1), (bh, by1 + 4)], fill=(0, 255, 0))
     for ft in range(0, int(top) + 1, 5):
         tx = min(max(at(ft), x0 + 1), x1 - 1)
         long = ft % 10 == 0
@@ -786,20 +780,18 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
             gauge_out.append((text_x, y, right_x + 1, y + _RIVER_GAUGE_H))
         y += _RIVER_GAUGE_H
         y = _separator(y)
-    # Sunrise and sunset stack on the left; the moon's name and light sit beside the
-    # drawn moon disc on the right, as large as it always was.
-    sun_font  = _font(15)
-    moon_font = _font(12)
+    # Sunrise and sunset stack on the left, large enough to read across a room; the
+    # drawn moon disc, as large as it always was, is on the right with its % lit.
+    sun_font  = _font(18)
     two_row_h = 2 * row_h
     moon_r    = max(8, (two_row_h - 6) // 2)
     moon_cx   = right_x - moon_r - 1
     moon_cy   = y + two_row_h // 2 - 3
     for i, (label, value) in enumerate((("Sunrise", conditions["sunrise"]), ("Sunset", conditions["sunset"]))):
         draw.text((text_x, y + i * row_h), f"{label} {value}", fill=BLACK, font=sun_font)
-    first, _, rest = conditions["moon_name"].rpartition(" ")  # "Waning" / "Crescent 6%"
-    for i, line in enumerate((first, f"{rest} {conditions['moon_illum']}%")):
-        w = draw.textlength(line, font=moon_font)
-        draw.text((moon_cx - moon_r - 6 - w, y + i * row_h + 2), line, fill=BLACK, font=moon_font)
+    lit = f"{conditions['moon_illum']}%"
+    draw.text((moon_cx - moon_r - 8 - draw.textlength(lit, font=sun_font), y + (two_row_h - 20) // 2 - 2),
+              lit, fill=BLACK, font=sun_font)
     y += two_row_h + 4
 
     age_val  = _moon_age()
