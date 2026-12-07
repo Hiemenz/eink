@@ -556,6 +556,22 @@ def _draw_river_gauge(canvas: Image.Image, river: dict, box: Tuple[int, int, int
         _snap_region_2color(canvas, (int(lx) - 1, label_y, int(lx + w) + 2, y1 + 1), WHITE, BLACK)
 
 
+def _draw_sun_icon(draw, cx: int, base_y: int, up: bool) -> None:
+    """A sunrise (arrow up) or sunset (arrow down) icon, about 24 x 19 px: a half sun on
+    a horizon line, two slanted rays, and an arrow above. (cx, base_y) is the horizon's
+    middle."""
+    BLACK = (0, 0, 0)
+    draw.line([(cx - 12, base_y), (cx + 12, base_y)], fill=BLACK, width=2)
+    r, sy = 6, base_y - 2
+    draw.pieslice([(cx - r, sy - r), (cx + r, sy + r)], 180, 360, fill=BLACK)
+    for sign in (-1, 1):  # a slanted ray on each side
+        draw.line([(cx + sign * 9, sy - 3), (cx + sign * 12, sy - 6)], fill=BLACK, width=2)
+    tip, tail = (base_y - 18, base_y - 11) if up else (base_y - 11, base_y - 18)
+    head = tip + (4 if up else -4)
+    draw.line([(cx, tip), (cx, tail)], fill=BLACK, width=2)
+    draw.line([(cx - 4, head), (cx, tip), (cx + 4, head)], fill=BLACK, width=2)
+
+
 def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h=30, qr_url=None, qr_box_out=None,
                           moon_out=None, qr_plain=False, river=None, gauge_out=None):
     """
@@ -803,12 +819,8 @@ def draw_conditions_panel(canvas, conditions, config, panel_x, panel_w, header_h
     moon_cy   = y + row_h + row_h // 2
     for i, (up, value) in enumerate(((True, conditions["sunrise"]), (False, conditions["sunset"]))):
         cx0 = text_x + i * (text_w // 2)
-        ax, top, bot = cx0 + 9, y + 3, y + row_h - 5  # a drawn arrow: up for sunrise, down for sunset
-        tip, tail = (top, bot) if up else (bot, top)
-        head = tip + (10 if up else -10)
-        draw.rectangle([(ax - 2, min(head, tail)), (ax + 2, max(head, tail))], fill=BLACK)
-        draw.polygon([(ax - 9, head), (ax + 9, head), (ax, tip)], fill=BLACK)
-        draw.text((cx0 + 26, y), value, fill=BLACK, font=sun_font)
+        _draw_sun_icon(draw, cx0 + 13, y + row_h - 3, up)
+        draw.text((cx0 + 32, y), value, fill=BLACK, font=sun_font)
     draw.text((moon_cx + moon_r + 10, y + row_h), f"{conditions['moon_name']}  {conditions['moon_illum']}%",
               fill=BLACK, font=moon_font)
     y += two_row_h + 4
