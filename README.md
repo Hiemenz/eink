@@ -1,346 +1,112 @@
 # E-Ink Display
 
-A Raspberry Pi e-ink display system built around a **Waveshare 7.5" V2 (800×480)** e-paper screen. Content is generated as 800×480 BMP images by a set of pluggable modules and pushed to the hardware. Everything is controlled via a Discord bot — no SSH required once deployed.
+A weather station and information screen for a Raspberry Pi with a **Waveshare 7.3" 7-color e-paper display** (800×480). Its main job is the **weather screen**: live radar with a conditions panel beside it, NWS alerts that recolor the whole panel, and a river gauge for the local creek. Around that sit about 55 other screens (news, sports, a live street camera, election night, a holiday parade and more) that you can switch to or cycle through from Discord.
 
-For a full architectural breakdown see [ARCHITECTURE.md](ARCHITECTURE.md).
+It is set up for Franklin, Tennessee, but the location, radar station and river gauge are all in `config.yml`.
 
----
+## The weather screen
 
-## Hardware
+The default `weather` module draws the radar on the left and a 280px panel on the right:
 
-| Component | Model |
+- **Radar**: RainViewer tiles, rendered in the panel's seven inks (the NWS single-station GIF is the fallback). Roads and place names are drawn over the rain so you can tell where it is.
+- **Conditions panel**: temperature, feels-like, today's high and low, humidity, pressure, visibility, UV, wind and rain totals.
+- **River gauge**: the Harpeth's level on a ruler with the normal range, action stage and flood stage marked.
+- **Sunrise, sunset and moon phase.**
+- **Downtown Franklin parking**: how full each garage is.
+- **Hourly forecast boxes**: temperature, rain chance and UV for the next few hours.
+- **Alerts**: an active NWS warning, watch or advisory recolors the panel (red, orange or green) and shows its headline.
+- **Quiet days**: when there is no rain nearby, it periodically swaps in a full US radar with fronts and a fun fact about a state.
+- **QR code** linking to the live radar.
+
+`radar_mode` in `config.yml` picks the layout: `panel` (the one above), `crop`, `fit`, `seven_color`, `full` or `dynamic`. `tools/eink_preview.py` darkens a rendered PNG to the colors the panel really shows, which are much duller than a screen.
+
+## Other screens
+
+Switch with `!display <name>` in Discord, or set `active_module` in `config.yml`. Most need no API key.
+
+| Group | Modules |
 |---|---|
-| Display | Waveshare 7.5" V2 (800×480, black/white) |
-| Alt display | Waveshare 7.3" ACeP 7-Color — set `display_model: epd7in3f` in `config.yml` |
-| Controller | Raspberry Pi (any model with GPIO/SPI) |
+| Weather and sky | `forecast_graph` (48-hour), `air_quality`, `pollen`, `aurora`, `moon_phase`, `river_height`, `iss_tracker`, `earthquakes` |
+| Local (Franklin) | `franklin_cam`, `parking_garage`, `traffic`, `holiday_parade` |
+| News and reading | `news_headlines`, `claude_news`, `congress_bills`, `word_of_day`, `quote_of_day`, `poem_of_day`, `on_this_day`, `saint_of_day`, `interesting_fact`, `questions` |
+| Pictures | `nasa_apod`, `art_of_day`, `wiki_image`, `xkcd`, `movie_slideshow` |
+| Games and puzzles | `chess_puzzle`, `sudoku_puzzle`, `game_of_life`, `sports_scores` |
+| Money and data | `stocks`, `crypto_market`, `carbon_intensity`, `agenda`, `countdown` |
+| Music | `now_playing` (Last.fm), `siriusxm_now_playing` |
+| Election night | `election_house`, `election_senate`, `election_governor`, `election_local`, `election_voting`, `election_polls`, `election_control`, `election_cycle` |
+| Utility | `text`, `terminal`, `qrcode_display`, `system_health`, `status_tiles`, `brain_status`, `business_idea`, `module_cycler` |
 
----
+`module_cycler` rotates through a list of screens you choose.
 
-## Quick Start
+## How it works
+
+Each screen is one file in `modules/` exporting `generate(config)`, which fetches its data, draws an 800×480 image with Pillow and returns the path. `main.py` picks the active module, runs it, and pushes the result to the panel. `display.py` locks the e-paper driver so two refreshes can never collide.
+
+`discord_bot.py` runs all the time. It takes commands, owns the refresh schedule (each module has its own interval in `utils.MODULE_INTERVALS`, 1 minute for now-playing up to 24 hours for daily items), and posts a preview of each refresh. Every run's result goes to `data/health.json`, so a module that quietly starts failing shows up in `!health`.
+
+[ARCHITECTURE.md](ARCHITECTURE.md) has the full picture.
+
+## Setup
+
+Hardware: a Raspberry Pi with SPI on, and a Waveshare 7.3" ACeP 7-color display (`display_model: epd7in3f`). A 7.5" V2 black-and-white panel also works (`display_model: epd7in5_V2`).
 
 ```bash
-# Install dependencies
 uv sync
-
-# Run once (generates image + pushes to hardware on Pi)
-uv run python main.py
-
-# Start the Discord bot (handles scheduling + commands)
-uv run python discord_bot.py
+cp .env.example .env     # set DISCORD_BOT_TOKEN and DISCORD_CHANNEL_ID
+uv run python main.py            # render once and push to the display
+uv run python discord_bot.py     # the long-running bot and scheduler
 ```
 
-On **macOS** the hardware push is skipped — `main.py` prints the output path instead.
+On a laptop, the hardware push is skipped and the image path is printed instead.
 
----
+To run the bot at boot, copy `systemd/eink-discord-bot.service.example` to `/etc/systemd/system/`, adjust the paths and user, then `systemctl enable --now eink-discord-bot`.
 
-## Architecture
+## Discord commands
 
-```
-eink/
-├── main.py              # Dispatcher: loads config, calls active module's generate(), pushes to display
-├── discord_bot.py       # Discord bot: commands + per-module auto-refresh scheduler
-├── display.py           # Hardware abstraction — file-locked EPD driver (Linux only)
-├── utils.py             # Shared helpers: MODULE_MAP, get_font(), get_logger(), validate_config()
-├── config.yml           # All configuration (hardware, modules, Discord, intervals)
-├── bot_state.json       # Runtime overrides written by the Discord bot (git-ignored)
-│
-├── modules/             # One file per content module, each exports generate(config)
-│   ├── weather.py           # NWS radar image (crop / fit / panel modes)
-│   ├── text_display.py      # Custom text message or CSV-driven facts
-│   ├── questions.py         # Rotating questions from CSV, configurable interval
-│   ├── interesting_fact.py  # Rotating facts from CSV, 1-hour default interval
-│   ├── claude_news.py       # 3 most recent Claude Code feature releases
-│   ├── chess_puzzle.py      # Lichess Daily Puzzle with board diagram
-│   ├── sudoku_puzzle.py     # Generated Sudoku grid
-│   ├── moon_phase.py        # Current moon phase diagram
-│   ├── nasa_apod.py         # NASA Astronomy Picture of the Day
-│   ├── art_of_day.py        # Public-domain artwork of the day
-│   ├── wiki_image.py        # Wikipedia Picture of the Day
-│   ├── saint_of_day.py      # Saint of the Day (scraped, cached daily)
-│   ├── on_this_day.py       # Historical events from Wikipedia
-│   ├── quote_of_day.py      # Inspirational quote
-│   ├── poem_of_day.py       # Poem of the day
-│   ├── news_headlines.py    # Top news headlines
-│   ├── flight_radar.py      # Live flight map centered on forecast_location
-│   ├── franklin_cam.py      # Live Five Points Downtown Franklin traffic camera
-│   ├── parking_garage.py    # Downtown Franklin parking availability
-│   ├── movie_slideshow.py   # Sequential image frame player
-│   ├── module_cycler.py     # Cycles through a configured list of modules
-│   ├── brain_status.py      # AI brain / knowledge base status display
-│   ├── system_health.py     # Pi vitals (CPU/mem/disk/uptime) + module watchdog summary
-│   ├── forecast_graph.py    # 48-hour temp + precip graph (Open-Meteo, keyless)
-│   ├── aurora.py            # Aurora forecast — Kp-index gauge (NOAA SWPC, keyless)
-│   ├── pollen.py            # Pollen count by species (Open-Meteo, keyless)
-│   ├── air_quality.py       # Air Quality Index tile — 6-tier color scale (AirNow)
-│   ├── countdown.py         # Countdown timer to config-driven events
-│   ├── sports_scores.py     # Live scores card grid (ESPN, keyless)
-│   ├── word_of_day.py       # Word of the Day with definition (Merriam-Webster)
-│   ├── iss_tracker.py       # ISS position on world map (wheretheiss.at, keyless)
-│   ├── earthquakes.py       # Recent earthquakes world map (USGS, keyless)
-│   ├── stocks.py            # Stock watchlist with change indicators (Yahoo Finance)
-│   ├── xkcd.py              # XKCD comic of the day (keyless)
-│   ├── carbon_intensity.py  # Electricity grid carbon intensity (ElectricityMaps)
-│   ├── now_playing.py       # Last.fm recent track + album art
-│   ├── siriusxm_now_playing.py  # SiriusXM now-playing card with Spotify QR/art
-│   ├── traffic.py           # Local traffic incidents (TomTom)
-│   ├── agenda.py            # Calendar / agenda from iCal/ICS URLs
-│   ├── river_height.py      # USGS river gauge chart with flood-stage thresholds
-│   ├── business_idea.py     # Business idea pulled from the sibling business-ideas repo
-│   ├── game_of_life.py      # Conway's Game of Life — evolves each refresh
-│   ├── crypto_market.py     # Top-N crypto prices and 24 h change (keyless)
-│   ├── qrcode_display.py    # Static or Wi-Fi QR code
-│   └── terminal.py          # Raw terminal-style text display
-│
-├── data/
-│   ├── questions/           # CSVs (topic, question columns)
-│   ├── movies/              # Movie frame directories for slideshow
-│   └── *.json               # Module cache files (auto-generated)
-│
-├── images/                  # Generated BMP output files (auto-generated)
-├── radar/                   # Cached radar images and state (auto-generated)
-├── waveshare_epd/           # Waveshare driver library
-└── server/                  # Flask web dashboard (port 5000)
-```
+| Command | What it does |
+|---|---|
+| `!display` | Numbered menu of screens; reply with a number |
+| `!display <module>` | Switch to a screen |
+| `!text <message>` | Show a custom message |
+| `!questions [minutes]` | Rotate questions on an interval |
+| `!set <key> [value]` | Change any config value (dot notation) |
+| `!refresh` | Redraw now |
+| `!status` | Current screen, radar station and location |
+| `!health` | Last success and failures per module |
+| `!modules` | Every module and its options |
 
-### How it works
-
-1. **`main.py`** reads `active_module` from `config.yml`, merges in any Discord overrides from `bot_state.json`, imports the matching module from `MODULE_MAP` in `utils.py`, calls `generate(config)`, and passes the returned BMP path to `display.py`.
-
-2. **`discord_bot.py`** is the primary interface. It runs continuously, handles user commands, and owns the refresh schedule. When a command changes the active module or any config key, it writes to `bot_state.json` then spawns `main.py` as a subprocess to regenerate and push.
-
-3. **`display.py`** uses `fcntl` file locking so that concurrent refresh requests (cron + Discord command) never corrupt the EPD hardware. If a display operation is already in progress, the second caller logs a skip and returns cleanly. It never raises — hardware errors are caught and turned into a `True`/`False` return instead.
-
-4. **`main.py`** records every run's outcome — success or failure, with the error — to `data/health.json`, so a module that starts silently failing shows up instead of going unnoticed. See [Watchdog & health checks](#watchdog--health-checks).
-
----
-
-## Modules
-
-Each module is a standalone Python file in `modules/` that exports a single function:
-
-```python
-def generate(config: dict) -> str:
-    """Generate image. Return absolute or relative output path."""
-```
-
-The module reads its own config section (`config.get("module_name", {})`), fetches any data it needs, renders an 800×480 RGB image with Pillow, saves it, and returns the path.
-
-### Adding a new module
-
-1. Create `modules/my_module.py` with a `generate(config)` function.
-2. Register it in `utils.MODULE_MAP`:
-   ```python
-   "my_module": "modules.my_module",
-   ```
-3. Add a config section to `config.yml`:
-   ```yaml
-   my_module:
-     output_path: images/my_module.bmp
-     update_interval: 3600   # optional — overrides the bot's default
-   ```
-4. Add it to `ALL_MODULES` and `MODULE_ARGS` in `discord_bot.py`.
-
----
+There is also a small Flask page for the same switching from a browser: `uv run python server/app.py`, then open `http://<pi>.local:5000`.
 
 ## Configuration
 
-All settings live in `config.yml`. The Discord bot writes runtime overrides to `bot_state.json` (same directory, git-ignored). On startup `main.py` deep-merges both files — `bot_state.json` wins.
+Everything is in [`config.yml`](config.yml), with comments on each key. Runtime changes from Discord are written to `bot_state.json` and merged over it. The keys you will touch most:
 
-### Key top-level keys
-
-| Key | Description |
+| Key | What it does |
 |---|---|
-| `active_module` | Which module to display |
-| `display_model` | EPD driver: `epd7in5_V2` or `epd7in3f` |
-| `update_interval` | Fallback refresh interval in seconds (default 21600 = 6 h) |
-| `radar_mode` | Weather layout: `crop` / `fit` / `panel` |
-| `station` | Active NEXRAD radar station (YAML anchor) |
-| `forecast_location` | Lat/lon used by weather panel, flight radar, and conditions fetch |
+| `active_module` | The screen to show |
+| `display_model` | `epd7in3f` or `epd7in5_V2` |
+| `forecast_location` | Latitude and longitude for conditions, alerts, sun and moon |
+| `station`, `radar_mode`, `radar_source` | Radar site, layout, and RainViewer or NWS |
+| `panel_width`, `panel_header` | The conditions panel |
+| `river_height` | USGS gauge number and its flood stages |
+| `night_sleep` | Hours when the display stops refreshing |
+| `update_interval` | Fallback refresh seconds for modules without their own |
 
-### Per-module refresh intervals
+A few modules need a free key: AirNow (`air_quality`), Merriam-Webster (`word_of_day`), Last.fm (`now_playing`), TomTom (`traffic`), ElectricityMaps (`carbon_intensity`, with a keyless UK fallback) and NASA (`nasa_apod`, where `DEMO_KEY` works).
 
-Intervals are defined in `MODULE_INTERVALS` in `utils.py` and apply automatically — no per-module config needed. Representative defaults:
+To add a screen: write `modules/my_module.py` with `generate(config)`, add it to `MODULE_MAP` in `utils.py` (and an interval to `MODULE_INTERVALS` if it needs one), then add a config section.
 
-| Interval | Modules |
-|---|---|
-| 1 min | `now_playing` |
-| 2 min | `franklin_cam` |
-| 5 min | `weather`, `flight_radar`, `sports_scores`, `brain_status`, `system_health`, `iss_tracker`, `stocks`, `business_idea` |
-| 10 min | `parking_garage`, `crypto_market`, `earthquakes`, `traffic` |
-| 15 min | `questions`, `agenda` |
-| 30 min | `forecast_graph`, `aurora`, `news_headlines`, `claude_news`, `carbon_intensity` |
-| 1 hr | `air_quality`, `moon_phase`, `pollen`, `countdown`, `interesting_fact` |
-| 24 hr | `xkcd`, `word_of_day`, `nasa_apod`, `chess_puzzle`, and all other daily modules |
+## Also in the repo
 
----
+- `ai_brain/`: an optional local-LLM agent loop (Ollama) whose state the `brain_status` screen shows. See [ai_brain/README.md](ai_brain/README.md).
+- `parade/`: the sprites and preview pages for the holiday balloon parade.
+- `tools/`: `eink_preview.py` (panel-color preview) and one-off generators for the election and parade art.
+- `tasks/`: working notes (`roadmap.md`, `lessons.md`).
 
-## Discord Bot
-
-The bot is the primary control interface. Run it once on the Pi and leave it running.
+## Tests
 
 ```bash
-uv run python discord_bot.py
+uv run pytest
 ```
 
-Set credentials in `.env` (or `config.yml discord:` section):
-
-```
-DISCORD_BOT_TOKEN=your_token_here
-DISCORD_CHANNEL_ID=123456789
-```
-
-### Commands
-
-| Command | Description |
-|---|---|
-| `!display` | Numbered module menu — reply with a number to switch |
-| `!display <module>` | Switch directly to a named module |
-| `!text <message>` | Display a custom text message |
-| `!questions [minutes]` | Show rotating questions; asks for interval if not provided |
-| `!set <key> [value]` | Update any config value (dot notation). `!set franklin_cam` switches with no args |
-| `!refresh` | Force refresh with the current module |
-| `!status` | Show current module, station, and location |
-| `!health` | Show per-module refresh health — last success age, any modules with failures |
-| `!modules` | List all modules and their configurable options |
-| `!help` or `help` | Show this command reference |
-
-The bot also posts an embed + display image preview to the channel on every scheduled auto-refresh.
-
-### Watchdog & health checks
-
-Every `main.py` run (whether via the bot's auto-refresh loop, `!refresh`, or a
-manual invocation) records its outcome to `data/health.json` — per-module
-last-attempt/last-success timestamps, last error, and consecutive-failure
-count. Check it anytime with `!health`, or directly:
-
-```bash
-cat data/health.json
-```
-
-The bot's `auto_refresh` loop also catches exceptions per-tick so one bad
-iteration (a flaky API, a module bug) logs and retries next minute instead of
-silently killing the loop.
-
-That covers *within-process* crashes. To recover from the bot process itself
-dying, run it under a supervisor that restarts on failure — a systemd unit
-example is provided at `systemd/eink-discord-bot.service.example`:
-
-```bash
-sudo cp systemd/eink-discord-bot.service.example /etc/systemd/system/eink-discord-bot.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now eink-discord-bot
-```
-
-Adjust `WorkingDirectory`, `User`, and the `ExecStart` interpreter path for
-your Pi before enabling it.
-
----
-
-## Weather Module
-
-Four radar display modes controlled by `radar_mode` in `config.yml`:
-
-| Mode | Description |
-|---|---|
-| `crop` | Scale-fill the full 800×480 canvas |
-| `fit` | Letterbox with neighboring station strips on the edges |
-| `panel` | Crop radar to the left portion; right panel shows current conditions, temperature, wind, and a QR code link |
-| `seven_color` | Full-canvas RainViewer radar remapped to all 7 e-ink ink channels (requires `epd7in3f`). Bottom legend strip shows dBZ scale, station, and frame timestamp. |
-
-**Radar sources:**
-
-| Source | Key | Notes |
-|---|---|---|
-| `ridge` (default) | None | NWS NEXRAD single-station GIF |
-| `rainviewer` | None | RainViewer CONUS composite tiles — higher resolution, used automatically by `seven_color` mode |
-
-**Panel mode** fetches live conditions from Open-Meteo (no API key required) and caches them for 5 minutes. Set `radar_alerts_overlay: true` to draw NWS storm-warning polygons over the radar canvas (RainViewer only).
-
----
-
-## Web Dashboard
-
-A Flask web app runs on port 5000 for browser-based control on the local network:
-
-```bash
-uv run python server/app.py
-```
-
-Access at `http://<pi-hostname>.local:5000`. It supports switching modules, triggering refreshes, managing the movie slideshow, and downloading generated images. The Discord bot covers the same functionality — the web dashboard is optional.
-
----
-
-## Testing
-
-```bash
-uv run pytest tests/
-```
-
-1,693 tests across all 47 display modules (one `tests/test_<module>.py` per module, plus `test_module_contracts.py` for cross-cutting checks and `test_health.py` for the watchdog helpers). None hit real network or hardware — external HTTP calls are mocked with `unittest.mock`, and file state uses pytest's `tmp_path`. Coverage goes beyond pure helpers to the actual `generate()`/`_render()` entry points, since that's the code path a real display refresh takes.
-
----
-
-## AI Brain (Optional)
-
-`ai_brain/` is an autonomous LLM-driven reasoning loop that runs continuously on the Pi. It uses an Ollama-hosted model to decide what to do each cycle, then delegates work to one of four agents:
-
-| Agent | Role |
-|---|---|
-| `ResearchAgent` | Web search and summarisation |
-| `BuilderAgent` | Writing or modifying Python code |
-| `OperatorAgent` | Shell commands and file management |
-| `PlannerAgent` | Breaking a complex goal into subtasks |
-
-The `brain_status` display module reads the brain's SQLite database to show its current state on screen. Start it with:
-
-```bash
-uv run python ai_brain/main.py
-```
-
----
-
-## Development vs Pi
-
-| | macOS (dev) | Raspberry Pi |
-|---|---|---|
-| Image generation | ✅ | ✅ |
-| Hardware push | ❌ (skipped) | ✅ |
-| Font | `/Library/Fonts/Arial Unicode.ttf` | `/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf` + fallbacks |
-| Log file | stderr only | `/var/log/eink.log` (rotating, 5 MB) |
-
----
-
-## API Keys
-
-Most modules are keyless. A few require free registrations:
-
-| Module | Service | Notes |
-|---|---|---|
-| `air_quality` | [AirNow](https://docs.airnowapi.org/) | Free, US zip-code based |
-| `word_of_day` | [Merriam-Webster](https://dictionaryapi.com/) | Free Collegiate API |
-| `now_playing` | [Last.fm](https://www.last.fm/api) | Free |
-| `traffic` | [TomTom](https://developer.tomtom.com/) | Free tier (2,500 req/day) |
-| `carbon_intensity` | [ElectricityMaps](https://app.electricitymaps.com/) | Free token; falls back to UK Carbon Intensity API (keyless, GB only) |
-| `nasa_apod` | [NASA](https://api.nasa.gov/) | `DEMO_KEY` works; free key raises rate limit |
-
-Set keys in the matching section of `config.yml`.
-
----
-
-## Dependencies
-
-| Package | Purpose |
-|---|---|
-| `pillow` | Image generation |
-| `requests` | HTTP fetching |
-| `pyyaml` | Config parsing |
-| `numpy` | Vectorized HSV pixel remapping (seven_color radar) |
-| `discord.py` | Discord bot |
-| `python-dotenv` | `.env` support |
-| `flask` | Web dashboard |
-| `beautifulsoup4` + `lxml` | HTML scraping (saint module) |
-| `staticmap` + `geopy` | Flight radar map tiles |
-| `pyarrow` + `pandas` | Parking garage history |
-| `astral` | Sunrise/sunset for moon phase |
-| `qrcode` | Radar panel QR code |
-| `spidev` + `rpi-gpio` | SPI/GPIO hardware (Linux only) |
+About 2,000 tests, with a file per module plus cross-cutting checks that every module honors the `generate(config)` contract.
