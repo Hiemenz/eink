@@ -75,7 +75,7 @@ To run the bot at boot, copy `systemd/eink-discord-bot.service.example` to `/etc
 | `!health` | Last success and failures per module |
 | `!modules` | Every module and its options |
 
-There is also a small Flask page for the same switching from a browser: `uv run python server/app.py`, then open `http://<pi>.local:5000`.
+There is also a small Flask page for the same switching from a browser: `uv run python server/app.py`, then open `http://localhost:5000` on the Pi. To use it from other devices, set `WEB_PASSWORD` in `.env` and open `http://<pi>.local:5000`.
 
 ## Configuration
 

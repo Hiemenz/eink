@@ -4,7 +4,11 @@ E-Ink Display Web Server
 Run with:
     uv run python server/app.py
 
-Access at: http://localhost:5000  (or http://<pi-hostname>.local:5000)
+Access at: http://localhost:5000
+
+To open it from other devices, set WEB_PASSWORD in .env. The browser asks for
+it (any username) at http://<pi-hostname>.local:5000. Without a password the
+server only listens on this machine.
 """
 
 import os
@@ -13,9 +17,13 @@ import json
 import subprocess
 import zipfile
 import io
+import hmac
+from urllib.parse import urlsplit
 
 import yaml
+from dotenv import load_dotenv
 from flask import Flask, render_template, request, redirect, url_for, jsonify, send_file, Response
+from werkzeug.utils import secure_filename
 from PIL import Image
 
 # Make project root importable
@@ -27,6 +35,34 @@ CONFIG_PATH = os.path.join(ROOT, "config.yml")
 MOVIES_ROOT = os.path.join(ROOT, "data", "movies")
 
 app = Flask(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Access control
+# ---------------------------------------------------------------------------
+
+def _password() -> str:
+    return os.environ.get("WEB_PASSWORD", "")
+
+
+def _bind_host() -> str:
+    """Listen on the network only when there is a password to protect it."""
+    return "0.0.0.0" if _password() else "127.0.0.1"
+
+
+@app.before_request
+def guard():
+    password = _password()
+    if password:
+        auth = request.authorization
+        given = (auth.password or "") if auth else ""
+        if not hmac.compare_digest(given.encode(), password.encode()):
+            return Response("Password required", 401,
+                            {"WWW-Authenticate": 'Basic realm="eink"'})
+    # Browsers resend the password on requests started by other sites.
+    origin = request.headers.get("Origin")
+    if request.method == "POST" and origin and urlsplit(origin).netloc != request.host:
+        return Response("Cross-origin request refused", 403)
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +226,9 @@ def upload_movie():
         return jsonify({"ok": False, "error": "No file uploaded"}), 400
 
     file = request.files["file"]
-    movie_name = os.path.splitext(file.filename)[0].replace(" ", "_")
+    movie_name = secure_filename(os.path.splitext(file.filename or "")[0])
+    if not movie_name:
+        return jsonify({"ok": False, "error": "Invalid file name"}), 400
     dest = os.path.join(MOVIES_ROOT, movie_name)
     os.makedirs(dest, exist_ok=True)
 
@@ -288,5 +326,8 @@ def _current_frame_info(cfg):
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    print(f"Starting server — open http://localhost:5000")
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    load_dotenv(os.path.join(ROOT, ".env"))
+    print("Starting server — open http://localhost:5000")
+    if not _password():
+        print("WEB_PASSWORD is not set: only this machine can connect.")
+    app.run(host=_bind_host(), port=5000, debug=False)
